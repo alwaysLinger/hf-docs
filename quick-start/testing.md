@@ -6,56 +6,45 @@
 
 ## 从两个入口验证同一个服务
 
-在应用根目录新建 `greeting_test.go`。在命令行按词传入命令名，例如 `./dist/app service greeting Lin`。测试里用 `app.Call` 时，完整命令名 `"service greeting"` 是一个参数，后面才是业务输入。
+在应用根目录运行 `go list github.com/hyperf/hf/hftest`，确认当前依赖包含这个包。主线新建的离线项目已随附它。旧应用升级 CLI 后仍使用原来的运行时，若尚无此包，可以继续使用下文的[原生测试入口](#原生测试入口)。
+
+在应用根目录新建 `greeting_test.go`，只在测试文件里导入 `hftest`。命令行按词传入命令名，例如 `./dist/app service greeting Lin`。测试里用 `c.Call` 时，完整命令名 `"service greeting"` 是一个参数，后面才是业务输入。
 
 ~~~go
 package main
 
 import (
-	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"example.org/hello/wired"
+	"github.com/hyperf/hf/hftest"
 )
 
 func TestGreeting(t *testing.T) {
 	t.Setenv("HF_CFG__SERVICES__GREETING__PREFIX", "shop")
-	app, err := wired.Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := app.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-
-	got, err := app.Call(t.Context(), "service greeting", "Lin")
+	c := hftest.New(t, wired.Build)
+	got, err := c.Call(t.Context(), "service greeting", "Lin")
 	if err != nil || got != "command:shop:Lin" {
 		t.Fatalf("command = %q, error = %v", got, err)
 	}
 
 	for _, tc := range []struct {
-		body string
+		text string
 		code int
 	}{
-		{`{"text":"Lin"}`, http.StatusOK},
-		{`{"text":" "}`, http.StatusUnprocessableEntity},
+		{"Lin", http.StatusOK},
+		{" ", http.StatusUnprocessableEntity},
 	} {
-		req := httptest.NewRequest(http.MethodPost, "/services/greeting", strings.NewReader(tc.body))
-		req.Header.Set("Content-Type", "application/json")
-		rec := httptest.NewRecorder()
-		app.HTTP.ServeHTTP(rec, req)
-		if rec.Code != tc.code {
-			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+		rec, err := c.JSON(t.Context(), http.MethodPost, "/services/greeting", map[string]string{"text": tc.text})
+		if err != nil {
+			t.Fatal(err)
 		}
+		hftest.AssertStatus(t, rec, tc.code)
 		if tc.code == http.StatusOK {
-			var result struct{ Value string }
-			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Value != "http:shop:Lin" {
-				t.Fatalf("response = %s, error = %v", rec.Body, err)
+			result, err := hftest.DecodeJSON[struct{ Value string }](rec)
+			if err != nil || result.Value != "http:shop:Lin" {
+				t.Fatalf("response = %q, error = %v", result.Value, err)
 			}
 		}
 	}
@@ -69,6 +58,19 @@ go test -race -count=1 ./...
 ~~~
 
 使用 `-race` 时需要当前平台支持 Go 的竞态检测器，以及可用的 C 编译器。`t.Setenv` 修改进程环境，请勿在这个测试内调用 `t.Parallel()`。
+
+测试应通过。命令和 HTTP 共享 `shop` 前缀，但各自保留入口名称。空白输入返回 422。若出现 `[no tests to run]`，核对模块目录和测试名。
+
+### 生命周期和断言
+
+- `hftest.New(t, wired.Build)` 构建一次应用。构建失败立即停止当前测试，成功后在测试结束时调用 `Close` 并报告清理错误。可通过 `c.App()` 访问容器和 HTTP 处理器。让自己启动的并发请求先退出，无需再手动关闭应用。
+- `c.JSON` 接受非空请求方法和形如 `/path?query` 的目标，按 JSON 编码传入的值。构造或编码失败返回错误，HTTP 4xx、5xx 仍返回可检查的响应。测试自定义请求头、重复键或非法 JSON 时，用 `httptest.NewRequestWithContext` 构造服务端请求并交给 `c.Do(req)`。
+- `hftest.DecodeJSON[T](rec)` 可重复读取响应。结构体要覆盖返回的全部字段，只检查部分内容时可解码为 map。配置了 [JSON 异常处理](../web/request.md)且响应包含字段规则码时，可用 `hftest.AssertFieldError(t, rec, "title", "required")` 同时核对 422、字段和规则。上例的空白输入由业务层拒绝，响应里没有字段错误码，因此用 `AssertStatus` 检查 422。
+- `hftest.AssertCount(t, db, repo, query, 1)` 调用 [Repository.Count](../data/database.md)，由测试指定查询条件和执行器。核对未提交数据时传同一事务，核对已提交结果时用隔离库的写连接。租户和软删除条件由调用方显式指定。查询失败会使测试失败。测试包不会替换服务或自动回滚数据库。
+
+## 原生测试入口
+
+也可以直接调用 `app, err := wired.Build()`，检查构建错误后用 `t.Cleanup` 注册清理并检查 `app.Close()` 的错误。用 `app.Call(t.Context(), "service greeting", "Lin")` 执行命令。HTTP 测试创建 `httptest.NewRecorder()`，调用 `app.HTTP.ServeHTTP(rec, req)`，再检查状态码和正文。
 
 ## 测试编译期切面
 
