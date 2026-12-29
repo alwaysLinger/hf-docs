@@ -34,7 +34,7 @@
 
 ### 使用 Redis Cluster
 
-应用自行管理客户端时，使用 `github.com/hyperf/hf/src/components/redis` 的 `OpenUniversal`。下面的函数接收种子地址和部署方提供的 ACL 凭据，返回客户端及关闭回调。把回调交给应用生命周期管理，退出时调用一次。
+应用自行管理客户端时，使用 `github.com/hyperf/hf/components/redis` 的 `OpenUniversal`。下面的函数接收种子地址和部署方提供的 ACL 凭据，返回客户端及关闭回调。把回调交给应用生命周期管理，退出时调用一次。
 
 ~~~go
 package app
@@ -42,7 +42,7 @@ package app
 import (
     "time"
 
-    component "github.com/hyperf/hf/src/components/redis"
+    component "github.com/hyperf/hf/components/redis"
     "github.com/redis/go-redis/v9"
 )
 
@@ -85,7 +85,7 @@ import (
     "fmt"
     "time"
 
-    "github.com/hyperf/hf/src/cache"
+    "github.com/hyperf/hf/cache"
 )
 
 func titleKey(id uint64) string {
@@ -139,8 +139,8 @@ import (
     "errors"
     "fmt"
 
-    "github.com/hyperf/hf/src/cache"
-    "github.com/hyperf/hf/src/data"
+    "github.com/hyperf/hf/cache"
+    "github.com/hyperf/hf/data"
 )
 
 //hyperf:command products rename
@@ -188,7 +188,7 @@ go run . products title
 
 ## 需要缓存完整模型时
 
-使用完整框架模块的项目还可导入 `github.com/hyperf/hf/src/modelcache`。默认离线模板没有内嵌该包。`modelcache.New` 接收存储、有效期、主键提取函数和缓存键构造函数。模型须能无损地进行 JSON 编解码。
+使用完整框架模块的项目还可导入 `github.com/hyperf/hf/modelcache`。默认离线模板没有内嵌该包。`modelcache.New` 接收存储、有效期、主键提取函数和缓存键构造函数。模型须能无损地进行 JSON 编解码。
 
 搭配[数据库会话](database.md)使用时，`Model.Find` 在普通未命中时从主库回填并核对主键。事务中、提交后需读取主库的会话以及带 GTID 位置的会话会绕过共享缓存。`Model.AfterCommit` 可接到 ORM 的同名回调，`Forget` 可用于补偿单条失效。
 

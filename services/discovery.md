@@ -15,7 +15,7 @@ import (
 	"context"
 	"strings"
 
-	"github.com/hyperf/hf/src/discovery"
+	"github.com/hyperf/hf/discovery"
 )
 
 //hyperf:command nodes show
@@ -55,8 +55,8 @@ import (
 	"time"
 
 	"example.org/api/modules/rpc_billing"
-	"github.com/hyperf/hf/src/discovery"
-	"github.com/hyperf/hf/src/rpc"
+	"github.com/hyperf/hf/discovery"
+	"github.com/hyperf/hf/rpc"
 )
 
 func localConsul() (*discovery.Consul, error) {

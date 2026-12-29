@@ -44,7 +44,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 type Reader struct{}

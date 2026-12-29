@@ -99,7 +99,7 @@ go test ./...
 例如已生成包含 Sentry 的应用时，在应用目录执行以下命令。
 
 ~~~sh
-hf component publish github.com/hyperf/hf/src/components/sentry
+hf component publish github.com/hyperf/hf/components/sentry
 hf doctor .
 ~~~
 
@@ -160,7 +160,7 @@ go test ./...
 
 ~~~go
 //hyperf:component
-import _ "github.com/hyperf/hf/src/components/redis"
+import _ "github.com/hyperf/hf/components/redis"
 ~~~
 
 仅从应用 `modules/` 的标记导入出发。生成器沿标记递归查找，使用 Go 构建选中的包版本和文件。普通导入不触发发现。每个组件仍须导出 ConfigProvider，只有应用能启用 profile。多个组件共享的包只装配一次。应用本身重复标记同一个包会报错。

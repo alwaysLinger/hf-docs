@@ -6,8 +6,8 @@
 
 | 需求 | 声明与构建方式 |
 | --- | --- |
-| 保留原生 Go 测试和构建流程，或需要多次调用下游 | 使用 `src/aspect` 和 `//hyperf:weave`。运行 `hf generate .` 生成公开方法，提交对应包装文件 |
-| 直接增强已有函数或方法，按签名改参、读取注解或修改结果 | 使用 `src/aop`。通过 `hf go test`、`hf go run` 和 `hf build` 织入，每层最多委托一次 |
+| 保留原生 Go 测试和构建流程，或需要多次调用下游 | 使用 `aspect` 和 `//hyperf:weave`。运行 `hf generate .` 生成公开方法，提交对应包装文件 |
+| 直接增强已有函数或方法，按签名改参、读取注解或修改结果 | 使用 `aop`。通过 `hf go test`、`hf go run` 和 `hf build` 织入，每层最多委托一次 |
 
 两个示例可以独立运行。
 
@@ -26,7 +26,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/hyperf/hf/src/aspect"
+	"github.com/hyperf/hf/aspect"
 )
 
 type Reader struct{}
@@ -137,7 +137,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 type Reader struct{}

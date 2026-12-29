@@ -72,7 +72,7 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/hyperf/hf/src/di"
+	"github.com/hyperf/hf/di"
 )
 
 //hyperf:provide lazy

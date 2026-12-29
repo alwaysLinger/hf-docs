@@ -80,17 +80,17 @@ HF_CFG__SERVICES__GREETING__PREFIX=welcome go run . service greeting 你好
 package status
 
 import (
-    "net/http"
+	"net/http"
 
-    "github.com/hyperf/hf/src/web"
+	"github.com/hyperf/hf/web"
 )
 
 //hyperf:route GET /status/{name}
 func Show(req *http.Request) (web.Response, error) {
-    return web.JSON(http.StatusOK, map[string]string{
-        "name": req.PathValue("name"),
-        "state": "ready",
-    })
+	return web.JSON(http.StatusOK, map[string]string{
+		"name":  req.PathValue("name"),
+		"state": "ready",
+	})
 }
 ~~~
 

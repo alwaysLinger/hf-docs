@@ -15,7 +15,7 @@ import (
     "net/http"
     "strconv"
 
-    "github.com/hyperf/hf/src/web"
+    "github.com/hyperf/hf/web"
 )
 
 //hyperf:route GET /receipts/{id}

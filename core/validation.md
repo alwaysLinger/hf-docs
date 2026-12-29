@@ -20,7 +20,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/hyperf/hf/src/validation"
+	"github.com/hyperf/hf/validation"
 )
 
 func positive(value any) bool {

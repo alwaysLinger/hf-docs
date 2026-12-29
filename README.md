@@ -2,6 +2,8 @@
 
 第一次使用？先[安装 hf](quick-start/install.md)，再用[同一个服务处理命令和 HTTP 请求](quick-start/overview.md)。示例从空目录创建应用，只需要 Go 和本地回环网络。接入数据库、队列等外部服务时，各章会说明额外条件。
 
+当前主线的安装入口为 `github.com/hyperf/hf/cmd/hf`。已有项目若使用带 `src` 的 HF 包路径，请先阅读[升级和回退步骤](quick-start/install.md#从-src-布局迁移)。
+
 ## 快速入门
 
 - [安装与环境要求](quick-start/install.md) · [模块下载范围](quick-start/install.md#模块下载范围)、从源码或固定提交安装、[隔离验证安装和回滚](quick-start/install.md#隔离验证安装和回滚)、迁移模块路径、校验发行包和回退应用

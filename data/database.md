@@ -40,7 +40,7 @@ import (
     "fmt"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/src/database"
+    "github.com/hyperf/hf/database"
 )
 
 //hyperf:command products list
@@ -104,7 +104,7 @@ import (
     "database/sql"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/src/data"
+    "github.com/hyperf/hf/data"
 )
 
 func insertProduct(ctx context.Context, db *sql.DB, p models.Product) data.Outcome {
@@ -195,10 +195,10 @@ func insertProduct(ctx context.Context, db *sql.DB, p models.Product) data.Outco
 
 ### 只对可重复的查询回主
 
-[按 ID 查商品的可运行示例](https://github.com/hyperf/hf/blob/main/src/components/database/example_test.go)使用注入的 `*database.Router`。每个请求创建一次 `s := router.Session()`，调用 `catalogName(ctx, s, 42, false)`。如果业务需要在另一个请求写入后确认未命中，把最后一个参数改为 `true`。在框架仓库根目录执行下面的命令可运行内存驱动示例和故障用例，无需启动 MySQL。
+[按 ID 查商品的可运行示例](https://github.com/hyperf/hf/blob/main/components/database/example_test.go)使用注入的 `*database.Router`。每个请求创建一次 `s := router.Session()`，调用 `catalogName(ctx, s, 42, false)`。如果业务需要在另一个请求写入后确认未命中，把最后一个参数改为 `true`。在框架仓库根目录执行下面的命令可运行内存驱动示例和故障用例，无需启动 MySQL。
 
 ~~~sh
-GOWORK=off go test -count=1 -v -run '^(Example|TestCatalogName.*)$' ./src/components/database
+GOWORK=off go test -count=1 -v -run '^(Example|TestCatalogName.*)$' ./components/database
 ~~~
 
 示例把副本查询限制在剩余时间的一半以内，上限 100 毫秒。遇到连接故障或副本子超时，再用原请求的剩余时间查一次主库。普通未命中默认返回 `sql.ErrNoRows`，只有明确选择确认才回主。权限错误、SQL 错误和调用方取消会直接返回。只有写池、已提交后固定读主库、事务内或使用 GTID 定位时，示例沿用原会话决定的连接，只查一次。

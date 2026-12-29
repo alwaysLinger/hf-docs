@@ -50,10 +50,10 @@ import (
     "example.org/demo/modules/listener_note"
     "example.org/demo/modules/middleware_note"
     "example.org/demo/modules/request_note"
-    "github.com/hyperf/hf/src/event"
-    "github.com/hyperf/hf/src/kernel"
-    "github.com/hyperf/hf/src/validation"
-    "github.com/hyperf/hf/src/web"
+    "github.com/hyperf/hf/event"
+    "github.com/hyperf/hf/kernel"
+    "github.com/hyperf/hf/validation"
+    "github.com/hyperf/hf/web"
 )
 
 //hyperf:route POST /note

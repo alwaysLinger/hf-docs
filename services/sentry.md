@@ -2,7 +2,7 @@
 
 [开发手册](../README.md) · [日志、指标与追踪](observability.md) · [消息队列](queue.md)
 
-完整框架模块提供 `github.com/hyperf/hf/src/sentry`。组件通过 HTTP 发送 Sentry Envelope，无全局初始化，也不自动读取环境变量。创建应用时用 `hf new --with sentry demo` 选入该包。配置启用后骨架自行装配 HTTP 中间件，详见[内置组件](../core/components.md)。若无需接入，省略这个包和回调即可使用日志、Prometheus 与 OpenTelemetry。
+完整框架模块提供 `github.com/hyperf/hf/sentry`。组件通过 HTTP 发送 Sentry Envelope，无全局初始化，也不自动读取环境变量。创建应用时用 `hf new --with sentry demo` 选入该包。配置启用后骨架自行装配 HTTP 中间件，详见[内置组件](../core/components.md)。若无需接入，省略这个包和回调即可使用日志、Prometheus 与 OpenTelemetry。
 
 ## 手动注册 Provider
 

@@ -41,7 +41,7 @@ class HandbookLinks(unittest.TestCase):
         hf.mkdir()
         for page in ("README.md", "CHANGELOG.md", "AGENTS.md"):
             (hf / page).touch()
-        skill = hf / "src/internal/skills/catalog/hf-demo/SKILL.md"
+        skill = hf / "internal/skills/catalog/hf-demo/SKILL.md"
         skill.parent.mkdir(parents=True)
         link = "[Guide](https://github.com/hyperf/hf-docs/blob/main/guide.md)"
         skill.write_text(link)

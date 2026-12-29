@@ -12,53 +12,53 @@
 package main
 
 import (
-    "encoding/json"
-    "net/http"
-    "net/http/httptest"
-    "strings"
-    "testing"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
 
-    "example.org/hello/wired"
+	"example.org/hello/wired"
 )
 
 func TestGreeting(t *testing.T) {
-    t.Setenv("HF_CFG__SERVICES__GREETING__PREFIX", "shop")
-    app, err := wired.Build()
-    if err != nil {
-        t.Fatal(err)
-    }
-    t.Cleanup(func() {
-        if err := app.Close(); err != nil {
-            t.Error(err)
-        }
-    })
+	t.Setenv("HF_CFG__SERVICES__GREETING__PREFIX", "shop")
+	app, err := wired.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := app.Close(); err != nil {
+			t.Error(err)
+		}
+	})
 
-    got, err := app.Call(t.Context(), "service greeting", "Lin")
-    if err != nil || got != "command:shop:Lin" {
-        t.Fatalf("command = %q, error = %v", got, err)
-    }
+	got, err := app.Call(t.Context(), "service greeting", "Lin")
+	if err != nil || got != "command:shop:Lin" {
+		t.Fatalf("command = %q, error = %v", got, err)
+	}
 
-    for _, tc := range []struct {
-        body string
-        code int
-    }{
-        {`{"text":"Lin"}`, http.StatusOK},
-        {`{"text":" "}`, http.StatusUnprocessableEntity},
-    } {
-        req := httptest.NewRequest(http.MethodPost, "/services/greeting", strings.NewReader(tc.body))
-        req.Header.Set("Content-Type", "application/json")
-        rec := httptest.NewRecorder()
-        app.HTTP.ServeHTTP(rec, req)
-        if rec.Code != tc.code {
-            t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
-        }
-        if tc.code == http.StatusOK {
-            var result struct{ Value string }
-            if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Value != "http:shop:Lin" {
-                t.Fatalf("response = %s, error = %v", rec.Body, err)
-            }
-        }
-    }
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{"text":"Lin"}`, http.StatusOK},
+		{`{"text":" "}`, http.StatusUnprocessableEntity},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/services/greeting", strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		app.HTTP.ServeHTTP(rec, req)
+		if rec.Code != tc.code {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+		}
+		if tc.code == http.StatusOK {
+			var result struct{ Value string }
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Value != "http:shop:Lin" {
+				t.Fatalf("response = %s, error = %v", rec.Body, err)
+			}
+		}
+	}
 }
 ~~~
 
@@ -72,7 +72,7 @@ go test -race -count=1 ./...
 
 ## 测试编译期切面
 
-使用 `src/aop` 或切面指令 `//hyperf:before`、`//hyperf:aspect` 时，本地与 CI 都运行 `hf go test -race -count=1 ./...`。原生 Go 会跳过织入。带 `aop.Require` 的包会在未织入时初始化失败。仅有 `//hyperf:weave` 的项目生成包装后仍可运行原生测试。
+使用 `aop` 或切面指令 `//hyperf:before`、`//hyperf:aspect` 时，本地与 CI 都运行 `hf go test -race -count=1 ./...`。原生 Go 会跳过织入。带 `aop.Require` 的包会在未织入时初始化失败。仅有 `//hyperf:weave` 的项目生成包装后仍可运行原生测试。
 
 通过公开方法分别断言正常结果和守卫拒绝的错误。针对内部调用也应覆盖一次拒绝路径。参见[同一组测试验证迁移前后行为](../core/aop-migration.md)。若项目提交了注释快照，在测试前运行 `hf aop sync --check`，避免自动同步掩盖过期内容。
 

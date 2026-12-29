@@ -1,4 +1,4 @@
-# 编译期 AOP 完整示例与 API 手册（`src/aop`）
+# 编译期 AOP 完整示例与 API 手册（`aop`）
 
 [开发手册](../README.md) · [面向切面编程](aop.md) · [hf 命令行](../quick-start/cli.md)
 
@@ -12,8 +12,8 @@
 
 常用操作包括[防漏织入](#33-要求指定绑定必须织入)、[单值和错误控制](#64-point-单值和错误控制)、[排除目标](#83-排除批量匹配的目标)、[类型注解](#93-用-go-类型声明注解)、[生成切面](#115-从业务签名生成切面)和[同步快照](#116-同步可读的织入快照)。
 
-1. [Hyperf（PHP）与 HF（Go `src/aop`）概念速查](#1-hyperfphp与-hfgo-srcaop概念速查)
-2. [`src/aop` 全部公开 API 清单](#2-srcaop-全部公开-api-清单)
+1. [Hyperf（PHP）与 HF（Go `aop`）概念速查](#1-hyperfphp与-hfgo-aop概念速查)
+2. [`aop` 全部公开 API 清单](#2-aop-全部公开-api-清单)
 3. [快速上手：两种切面声明方式（注释指令 vs 原生 Go `aop.Bind`）](#3-快速上手两种切面声明方式注释指令-vs-原生-go-aopbind)
 4. [强类型 `Before` 与 `Guard`（前置改参 / 短路）](#4-强类型-before-与-guard前置改参--短路)
 5. [强类型 `Around`（`next` 环绕、可选 `context.Context` 与 `error`）](#5-强类型-aroundnext-环绕可选-contextcontext-与-error)
@@ -27,9 +27,9 @@
 
 ---
 
-## 1. Hyperf（PHP）与 HF（Go `src/aop`）概念速查
+## 1. Hyperf（PHP）与 HF（Go `aop`）概念速查
 
-| PHP Hyperf AOP 概念 | HF `src/aop` 对应概念 | 核心差异说明 |
+| PHP Hyperf AOP 概念 | HF `aop` 对应概念 | 核心差异说明 |
 | --- | --- | --- |
 | `AbstractAspect` 类 | 普通 Go 包级函数 | 无需继承基类、无需注册到 DI 容器 |
 | `public array $classes = [UserService::class . '::get*']` | `var _ = aop.Bind(aop.Match("UserService.Get*"), ...)` | 遵守 Go 按包编译边界，匹配当前包内类型与函数 |
@@ -46,9 +46,9 @@
 
 ---
 
-## 2. `src/aop` 全部公开 API 清单
+## 2. `aop` 全部公开 API 清单
 
-导入路径：`import "github.com/hyperf/hf/src/aop"`（零第三方依赖，仅使用 Go 标准库）。
+导入路径：`import "github.com/hyperf/hf/aop"`（零第三方依赖，仅使用 Go 标准库）。
 
 ### 2.1 编译期声明与匹配标记（无运行时状态）
 
@@ -173,7 +173,7 @@ func (s *Service) Normalize(name string) string {
 package users
 
 import (
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 	"strings"
 )
 
@@ -293,7 +293,7 @@ package mathx
 
 import (
 	"fmt"
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 // 强类型 Around：自动绑定参数 a、b 与无参 next
@@ -313,7 +313,7 @@ var _ = aop.Bind(Add, aop.Around(LogAdd))
 ~~~go
 package mathx
 
-import hf_pkg0 "github.com/hyperf/hf/src/aop"
+import hf_pkg0 "github.com/hyperf/hf/aop"
 
 func Add(hf_arg0 int, hf_arg1 int) int {
 	var hf_gate hf_pkg0.Gate
@@ -338,7 +338,7 @@ package orders
 
 import (
 	"context"
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 type traceKey struct{}
@@ -362,7 +362,7 @@ var _ = aop.Bind(Cancel, aop.Around(WithRequestTag))
 package orders
 
 import hf_pkg0 "context"
-import hf_pkg1 "github.com/hyperf/hf/src/aop"
+import hf_pkg1 "github.com/hyperf/hf/aop"
 
 func Cancel(hf_arg0 hf_pkg0.Context, hf_arg1 string) error {
 	var hf_gate hf_pkg1.Gate
@@ -426,7 +426,7 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 type User struct {
@@ -484,7 +484,7 @@ func (s *Service) Find(ctx context.Context, id int64) (User, error) {
 package users
 
 import hf_pkg0 "context"
-import hf_pkg1 "github.com/hyperf/hf/src/aop"
+import hf_pkg1 "github.com/hyperf/hf/aop"
 
 var hf_body0Meta = hf_pkg1.Meta{Package: "example.org/demo/modules/cache", Receiver: "*Service", Method: "Find"}
 
@@ -524,7 +524,7 @@ package audit
 
 import (
 	"fmt"
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 // 可织入普通函数：不管目标有没有 context.Context 或 error 返回值
@@ -543,7 +543,7 @@ var _ = aop.Bind(Calc, aop.Around(TraceCall))
 ~~~go
 package audit
 
-import hf_pkg0 "github.com/hyperf/hf/src/aop"
+import hf_pkg0 "github.com/hyperf/hf/aop"
 
 var hf_body0Meta = hf_pkg0.Meta{Package: "example.org/demo/modules/audit", Receiver: "", Method: "Calc"}
 
@@ -603,7 +603,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 // 同一切面同时接收：静态常量 level、即时动态值 reqTime、按需延迟值 label、函数透传 tagFn
@@ -654,7 +654,7 @@ var _ = aop.Bind(
 package billing
 
 import hf_pkg0 "context"
-import hf_pkg1 "github.com/hyperf/hf/src/aop"
+import hf_pkg1 "github.com/hyperf/hf/aop"
 
 var hf_body0Meta = hf_pkg1.Meta{Package: "example.org/demo/modules/billing", Receiver: "*Service", Method: "Charge"}
 
@@ -708,7 +708,7 @@ package catalog
 
 import (
 	"context"
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 type ProductService struct{}
@@ -758,7 +758,7 @@ var _ = aop.Bind(
 ~~~go
 package chain
 
-import "github.com/hyperf/hf/src/aop"
+import "github.com/hyperf/hf/aop"
 
 type Service struct{}
 
@@ -782,7 +782,7 @@ var _ = aop.Bind(
 // 文件：modules/policy/audit.go
 package policy
 
-import "github.com/hyperf/hf/src/aop"
+import "github.com/hyperf/hf/aop"
 
 func Audit(p aop.Point, event string) {
 	_ = p.Proceed()
@@ -795,7 +795,7 @@ package orders
 
 import (
 	"example.org/demo/modules/policy"
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 type Service struct{}
@@ -815,12 +815,12 @@ func (s *Service) Cancel(id string) {}
 
 ### 9.3 用 Go 类型声明注解
 
-在导入了 `github.com/hyperf/hf/src/aop` 的业务包中，定义具名的非接口类型，并在包级变量上声明关联。GetOne 的 detail 覆盖批量配置，Public 标签使它跳过打印。GetList 打印 default。
+在导入了 `github.com/hyperf/hf/aop` 的业务包中，定义具名的非接口类型，并在包级变量上声明关联。GetOne 的 detail 覆盖批量配置，Public 标签使它跳过打印。GetList 打印 default。
 
 ~~~go
 package annotated
 
-import "github.com/hyperf/hf/src/aop"
+import "github.com/hyperf/hf/aop"
 
 type Audit struct{ Name string }
 type Public struct{}
@@ -859,7 +859,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/hyperf/hf/src/aop"
+	"github.com/hyperf/hf/aop"
 )
 
 func TestPointAdviceDirectly(t *testing.T) {
@@ -984,7 +984,7 @@ hf go build -o ./bin/app .
 hf build .
 ~~~
 
-- 若项目依赖了 `github.com/hyperf/hf/src/aop` 或存在 `//hyperf:before` / `//hyperf:aspect` 指令：
+- 若项目依赖了 `github.com/hyperf/hf/aop` 或存在 `//hyperf:before` / `//hyperf:aspect` 指令：
   1. 构建前自动执行全量静态 AOP 校验（任何签名错误、动态键或异步 `Point` 会直接中断发布）；
   2. 自动注入 `-toolexec` 编译代理产出已织入的 `dist/app` 与 `dist/SHA256SUMS`；
   3. 配合 `-trimpath` 自动剥离项目路径与临时织入目录，不向发布二进制泄露构建路径。
@@ -997,7 +997,7 @@ hf check .
 hf doctor .
 ~~~
 
-- 在检查装配清单之后，若项目使用了 `src/aop` 或 `//hyperf:before`/`//hyperf:aspect`，会自动做一次全量编译期静态校验（不生成二进制、不写任何文件）。
+- 在检查装配清单之后，若项目使用了 `aop` 或 `//hyperf:before`/`//hyperf:aspect`，会自动做一次全量编译期静态校验（不生成二进制、不写任何文件）。
 - `hf doctor .` 在项目启用 AOP 且校验通过时会输出 `aop OK`。
 
 ### 11.4 `hf aop explain|usages|preview`（静态查询与代码预览）
@@ -1046,7 +1046,7 @@ hf go test ./modules/catalog
 
 | 报错关键词 | 原因 | 解决方法 |
 | --- | --- | --- |
-| `import "github.com/hyperf/hf/src/aop" in the target package` | 目标包使用了 `//hyperf:aspect` 但未导入 `src/aop` | 在目标包添加 `import _ "github.com/hyperf/hf/src/aop"` |
+| `import "github.com/hyperf/hf/aop" in the target package` | 目标包使用了 `//hyperf:aspect` 但未导入 `aop` | 在目标包添加 `import _ "github.com/hyperf/hf/aop"` |
 | `BindWithContext requires first parameter to be context.Context` | `BindWithContext` 命中的目标首参不是 `context.Context` | 调整目标签名或改用 `aop.Bind` |
 | `Point.ProceedContext requires first parameter to be context.Context` | 在无 `ctx` 目标上调用了 `p.ProceedContext` | 改用通用的 `p.Proceed()` |
 | `last result must be error` | 返回 `error` 的 `Point` 切面或 `Guard` 切入了无 `error` 目标 | 将 `Point` 切面改为无返回值 `func(p aop.Point)`，或给目标补 `error` |

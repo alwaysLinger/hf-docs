@@ -40,7 +40,7 @@ package app
 
 import (
 	"context"
-	"github.com/hyperf/hf/src/rpc"
+	"github.com/hyperf/hf/rpc"
 )
 
 type StockRequest struct {
@@ -100,6 +100,6 @@ curl -sS http://127.0.0.1:19504/rpc \
 
 `rpc.Server.ServeTCP` 可以把已注册的 JSON-RPC 方法暴露在独立的长度前缀 TCP 监听器上，需设置连接数上限和空闲超时。每条连接顺序处理请求，客户端用 `rpc.Exchange` 收发一条消息。HTTP 骨架不会自动开放 TCP 端口。
 
-使用 gRPC 时，项目需要引用包含 `src/grpc` 的完整框架模块和 grpc-go。默认骨架随附的精简运行时不含该包。保留 `.proto` 生成的原生客户端和注册函数，使用框架的 `grpc.NewClient`、`grpc.NewServer` 创建连接与服务端，分别配置传输凭据。一元调用的默认超时为 3 秒，单条消息默认为 4 MiB。连接可复用，使用完毕由持有方关闭。
+使用 gRPC 时，项目需要引用包含 `grpc` 的完整框架模块和 grpc-go。默认骨架随附的精简运行时不含该包。保留 `.proto` 生成的原生客户端和注册函数，使用框架的 `grpc.NewClient`、`grpc.NewServer` 创建连接与服务端，分别配置传输凭据。一元调用的默认超时为 3 秒，单条消息默认为 4 MiB。连接可复用，使用完毕由持有方关闭。
 
 流式调用需显式为客户端安装 `StreamClient` 拦截器、服务端安装 `StreamServer(maxLifetime)`，并给客户端调用上下文设置截止时间。`CloseSend` 只关闭发送方向，仍需读取到 EOF 或终止状态，或主动取消上下文。服务停机可通过 `grpc.Serve` 等待活动请求并按宽限期退出。

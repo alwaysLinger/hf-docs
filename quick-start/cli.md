@@ -13,7 +13,7 @@
 | [诊断本机环境](#环境诊断与-json-输出) | `hf doctor --system`、`hf doctor --system --json` | 可在项目外执行 |
 | [从源码查应用命令](#从源码查询应用命令) | `hf list --app [--json] [DIR]`、`hf help --app COMMAND [SUBCOMMAND ...] [--dir DIR]` | 应用源码、本地 Go 工具链、已就绪的依赖和最新装配 |
 | [从源码运行应用](#从源码运行应用) | `hf run COMMAND [ARG...]`、`hf serve [地址]` | 最新装配、本机 Go 工具链和应用所需配置 |
-| 带编译期 AOP 运行与测试 | `hf go run`、`hf go test`、`hf go build` | 使用 `src/aop` 或 `//hyperf:before` / `//hyperf:aspect` 的项目 |
+| 带编译期 AOP 运行与测试 | `hf go run`、`hf go test`、`hf go build` | 使用 `aop` 或 `//hyperf:before` / `//hyperf:aspect` 的项目 |
 | 排查编译期 AOP 绑定与生成入口 | `hf aop explain`、`hf aop usages`、`hf aop preview` | 项目源码与 Go 工具链 |
 | 生成切面和同步快照 | `hf aop gen`、`hf aop sync`、`hf aop clean` | 参见[编译期 AOP 手册](../core/aop-examples.md) |
 | [监听保存并重启服务](#开发时自动重启) | `hf dev`、`hf dev --with 'jobs run'` | 可写的项目源码、本机 Go 工具链，按需启动 Redis |
@@ -30,6 +30,8 @@
 已有项目升级前，先检查[应用命令名和调用方式](#多词命令与旧项目升级)。项目模板里的业务命令和运行时不会随工具升级自动写入旧项目。要在部署包中使用新版内置查询，请用新版 `hf build` 重新构建。
 
 ## 更新 hf
+
+若当前工具从旧目录布局安装，请先按[迁移说明](install.md#从-src-布局迁移)单独安装新工具，并保留旧工具供原项目使用。
 
 在任意目录运行以下命令。第一条只检查版本，第二条更新当前调用的 `hf`，第三条确认结果。
 
@@ -202,7 +204,7 @@ hf help --app app info --dir demo
 
 `hf list --app --json` 返回含 `commands` 数组的对象。使用相同版本的 `hf`、相同源码和构建条件时，结果与新构建的 `./dist/app --help --json` 一致。`serve` 在首位，其余命令按名称排序。每项包括 `name`、`usage` 和可选的 `summary`、`example`。当应用声明了与内置查询同名的命令时，清单显示业务定义。
 
-- 两种 `--app` 查询都向上查找最近的 HF 应用。指定 `DIR` 时从该目录开始，否则从当前目录开始。应用可位于模块根目录或其 `src/` 下。遇到无关的嵌套 `go.mod` 会停止查找，此时可显式指定目标应用目录。
+- 两种 `--app` 查询都向上查找最近的 HF 应用。指定 `DIR` 时从该目录开始，否则从当前目录开始。遇到无关的嵌套 `go.mod` 会停止查找，此时可显式指定目标应用目录。
 - 查询忽略父级 `go.work`，只使用本地 Go 工具链和已有依赖，不会联网下载模块。缺少依赖时，请先按项目要求准备好本地模块或缓存。查询保留 `GOFLAGS` 中的构建标签（如 `-tags=one,two`）和竞态检测等选项。遇到输出文件、编译器包装程序或外部构建缓存等不支持的设置时会报错。
 - 查询会校验装配，不运行应用的 `init`、构造函数或业务命令，不访问数据库或 Redis，不改写项目文件或 `dist/`。若装配过期，请在应用根目录运行 `hf generate .`，也可在 `demo` 的父目录执行 `hf generate demo` 后重试。
 

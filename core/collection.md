@@ -18,7 +18,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hyperf/hf/src/collection"
+	"github.com/hyperf/hf/collection"
 )
 
 type Line struct {

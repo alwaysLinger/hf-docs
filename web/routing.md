@@ -28,7 +28,7 @@ import (
     "net/http"
     "strconv"
 
-    "github.com/hyperf/hf/src/web"
+    "github.com/hyperf/hf/web"
 )
 
 //hyperf:route GET /products/{id}
@@ -65,7 +65,7 @@ import (
     "net/http"
     "net/url"
 
-    "github.com/hyperf/hf/src/web"
+    "github.com/hyperf/hf/web"
 )
 
 //hyperf:provide
@@ -111,4 +111,4 @@ func Featured(_ *http.Request, rt *web.Router) (web.Response, error) {
 | 请求方法 | 显式 `HEAD` 优先，否则可回退到 `GET`。路径匹配但方法不匹配时返回 405 和 `Allow`，找不到路径时返回 404 |
 | 路径分组 | `web.Group` 和 `web.NamedGroup` 直接拼接路径，前缀末尾和子路径开头只留一个斜杠。`/shop` 与 `/shop/` 不等价 |
 
-在已有 Go 服务中，也可以直接把 `web.NewServer` 返回的 `*web.App` 用作 `http.Handler`。传入 `web.Options` 时需要事件分发器（如同模块 `src/event` 的 `event.New()`）和正数 `MaxJSONBytes`。要合并命名路由，先用 `rt.Mount(opts)` 取得新配置，再调用 `web.NewServer`。通过 `hf` 生成的应用会自动完成这两步。
+在已有 Go 服务中，也可以直接把 `web.NewServer` 返回的 `*web.App` 用作 `http.Handler`。传入 `web.Options` 时需要事件分发器（如同模块 `event` 的 `event.New()`）和正数 `MaxJSONBytes`。要合并命名路由，先用 `rt.Mount(opts)` 取得新配置，再调用 `web.NewServer`。通过 `hf` 生成的应用会自动完成这两步。

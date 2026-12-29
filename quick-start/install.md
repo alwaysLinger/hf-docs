@@ -11,7 +11,7 @@
 ## 快速安装
 
 ~~~sh
-go install github.com/hyperf/hf/src/cmd/hf@main
+go install github.com/hyperf/hf/cmd/hf@main
 hf version
 ~~~
 
@@ -24,6 +24,8 @@ hf version
 ~~~
 
 ## 更新已安装的命令
+
+如果项目的 HF 包路径包含 `/src/`，先按[旧布局迁移步骤](#从-src-布局迁移)准备工具和依赖。
 
 运行 `hf update --check` 核对当前版本、目标版本和安装路径，确认后运行 `hf update`。旧版 `hf help` 中没有 `update` 时，先重新执行[快速安装](#快速安装)，再用 `command -v hf` 核对终端实际调用的文件。包管理器安装的工具请通过原渠道更新。目标版本相同时可用 `hf update --force` 重新安装。更多选项见[更新 hf](cli.md#更新-hf)。
 
@@ -38,7 +40,7 @@ hf version
 默认代理尚未同步主线或返回不完整的模块信息时，可用 Git 直接读取 HF 仓库。以下设置只影响这一条安装命令，保留已有的 `GONOPROXY` 或 `GOPRIVATE` 规则，其他依赖继续使用原来的代理。
 
 ~~~sh
-GONOPROXY="github.com/hyperf/hf,${GONOPROXY:-${GOPRIVATE:-}}" go install github.com/hyperf/hf/src/cmd/hf@main
+GONOPROXY="github.com/hyperf/hf,${GONOPROXY:-${GOPRIVATE:-}}" go install github.com/hyperf/hf/cmd/hf@main
 hf version
 ~~~
 
@@ -56,7 +58,7 @@ GONOPROXY="github.com/hyperf/hf,${GONOPROXY:-${GOPRIVATE:-}}" hf update --check 
 go version
 git clone https://github.com/hyperf/hf.git
 mkdir -p "$HOME/.local/bin"
-(cd hf && GOWORK=off go build -o "$HOME/.local/bin/hf" ./src/cmd/hf)
+(cd hf && GOWORK=off go build -o "$HOME/.local/bin/hf" ./cmd/hf)
 export PATH="$HOME/.local/bin:$PATH"
 hf version
 ~~~
@@ -65,7 +67,7 @@ hf version
 
 ## 按提交安装
 
-主线的 Go 模块为 `github.com/hyperf/hf`。使用与目标版本相同的 CLI 创建项目。新路径的第一个版本发布前，可在仓库外的空目录把当前主线解析为精确版本，再将版本固定到消费项目中。以下命令先核对远端提交。若希望复现先前的安装，可把 `REVISION` 设置为迁移后的已核对提交号。
+主线的 Go 模块为 `github.com/hyperf/hf`。使用与目标版本相同的 CLI 创建项目。在仓库外的空目录把当前主线解析为精确版本，再将版本固定到消费项目中。以下命令先核对远端提交。若希望复现先前的安装，可把 `REVISION` 设置为已核对的提交号。请确认该提交包含 `cmd/hf`，早期提交请使用[旧安装入口](#从-src-布局迁移)。
 
 ~~~sh
 export GOWORK=off
@@ -74,7 +76,7 @@ REVISION=${REVISION:-$(git ls-remote https://github.com/hyperf/hf.git refs/heads
 test -n "$REVISION"
 version=$(go list -m -f '{{.Version}}' "$module@$REVISION")
 export GOBIN="$PWD/bin"
-go install -trimpath "$module/src/cmd/hf@$version"
+go install -trimpath "$module/cmd/hf@$version"
 "$GOBIN/hf" version
 "$GOBIN/hf" new --require "$version" shop example.org/shop
 "$GOBIN/hf" doctor shop
@@ -85,12 +87,12 @@ go install -trimpath "$module/src/cmd/hf@$version"
 
 ## 固定模块版本
 
-先在[发行页](https://github.com/hyperf/hf/releases)核对标签和该提交的 `go.mod`。只有声明 `module github.com/hyperf/hf` 的版本才可用于新路径。迁移前的 `v0.1.0-beta.1` 候选声明了旧模块路径，不能将该版本号直接套用到新路径。以下示例复用上一节解析出的版本。
+先在[发行页](https://github.com/hyperf/hf/releases)核对标签、该提交的 `go.mod` 和 CLI 目录。以下示例复用上一节解析出的版本，要求模块声明为 `module github.com/hyperf/hf` 且 CLI 位于 `cmd/hf`。迁移前的 `v0.1.0-beta.1` 候选声明了旧模块路径，不能将该版本号直接套用到新路径。
 
 ~~~sh
 export GOWORK=off
 export GOBIN="$HOME/.local/bin"
-go install -trimpath "github.com/hyperf/hf/src/cmd/hf@${version:?set version}"
+go install -trimpath "github.com/hyperf/hf/cmd/hf@${version:?set version}"
 "$GOBIN/hf" version
 "$GOBIN/hf" new --require "$version" pinned example.org/pinned
 "$GOBIN/hf" doctor pinned
@@ -101,12 +103,12 @@ go install -trimpath "github.com/hyperf/hf/src/cmd/hf@${version:?set version}"
 
 ## 隔离验证安装和回滚
 
-在 Linux 或 macOS 上使用已核对的干净 HF 源码仓库、Python 3.9 以上版本和本机 Go 工具链。临时目录需位于仓库外。请在框架仓库根目录执行下面的命令。[安装验证脚本](https://github.com/hyperf/hf/blob/main/scripts/cli6_distribution.py)会下载缺少的依赖，并为安装创建独立的 `GOBIN`、模块缓存和编译缓存。它只更新临时工具，退出时清理临时项目和程序。报告建议保存在仓库外。
+在 Linux 或 macOS 上使用已核对的干净 HF 源码仓库、Python 3.9 以上版本和本机 Go 工具链。临时目录需位于仓库外。请在框架仓库根目录执行下面的命令。[安装验证脚本](https://github.com/hyperf/hf/blob/main/.github/checks/cli/cli6_distribution.py)会下载缺少的依赖，并为安装创建独立的 `GOBIN`、模块缓存和编译缓存。它只更新临时工具，退出时清理临时项目和程序。报告建议保存在仓库外。
 
 ~~~sh
 out=$(mktemp -d)
-python3 -B scripts/cli6_distribution.py > "$out/local.json"
-python3 -B scripts/cli6_distribution.py --remote "$(git rev-parse HEAD)" > "$out/remote.json"
+python3 -B .github/checks/cli/cli6_distribution.py > "$out/local.json"
+python3 -B .github/checks/cli/cli6_distribution.py --remote "$(git rev-parse HEAD)" > "$out/remote.json"
 ~~~
 
 本地演练把同一份源码放到文件代理的两个临时版本中。它会从空缓存安装，再移除代理上的目标 ZIP、保留 Go 查询弃用信息所需的版本列表，验证二次安装命中缓存。随后检查同版本强制重装、指定版本更新和离线回滚。为检查恢复流程，第三个测试程序仅在替换后的自检中故意失败。脚本核对当前程序与备份均已恢复，并比对随附运行时项目和固定模块项目的文件摘要，包括后者的 `dist/`。
@@ -169,6 +171,25 @@ go test -mod=readonly ./...
 确认 `Version` 为目标版本且没有 `Replace`。默认订单应用可额外执行 `go run -mod=readonly . notify 42`，预期得到 `handled notify:42`。
 
 回退时还原完整应用和原 CLI，重新生成并比对 `wired/manifest.json`，再执行测试与同一条验收命令。应用回退不会撤销数据库迁移、Redis 消息或已经提交的外部操作，这些数据变更需单独安排兼容与恢复。
+
+## 从 src 布局迁移
+
+主模块名仍为 `github.com/hyperf/hf`，CLI 和 Go 包已移到仓库根目录。原先导入 `github.com/hyperf/hf/src` 的代码改为导入 `github.com/hyperf/hf`，默认包名从 `bundle` 改为 `hf`，例如 `hf.Create`。以 HTTP 为例，旧版的 `github.com/hyperf/hf/src/web` 改为 `github.com/hyperf/hf/web`。Go 按导入路径区分类型。业务代码、生成代码和第三方组件混用两套路径时，依赖解析或类型检查可能失败。只查看 `go.mod` 或 `hf upgrade --plan` 的 `legacy` 字段无法确认包路径是否已迁移。
+
+仍在维护旧项目时，请优先保留原来的 CLI 与依赖版本。要复现[旧布局基线](https://github.com/hyperf/hf/tree/605c4902d67394b73957589905a822fc78899ff1)，可以在应用和框架仓库外安装独立工具。
+
+~~~sh
+old_bin=$(mktemp -d)
+GOBIN="$old_bin" GOWORK=off go install github.com/hyperf/hf/src/cmd/hf@605c4902d67394b73957589905a822fc78899ff1
+"$old_bin/hf" version
+~~~
+
+1. 在独立副本中备份应用源码、生成清单、模块文件、随附运行时和原 CLI。用[按提交安装](#按提交安装)中的新入口安装目标版本的工具。在部署脚本和 CI 中同步更改 CLI 路径。
+2. 只在应用自有源码、测试和组件配置中把 HF 包前缀 `github.com/hyperf/hf/src/` 改为 `github.com/hyperf/hf/`。检查第三方组件是否已支持相同版本。保留应用自己的目录和其他依赖的导入路径。
+3. 固定模块项目在副本中将 `require` 更新为匹配的精确版本，并检查 `replace`。随附运行时项目用目标 CLI 按原预设和组件选项新建对照应用，核对本地改动后整体更新 `framework/`。不要将两代运行时合并到同一目录。
+4. 在应用副本中设置 `GOWORK=off`。使用旧式切面包装时，先逐包运行 `hf weave`。运行 `hf generate .` 和 `hf check .`，核对生成物与模块变动，再运行 `go test -mod=readonly ./...`。使用编译期切面时改用 `hf go test ./...`。对照原应用的命令、路由和业务测试。
+
+需要回退时，恢复配套的 CLI、应用代码、生成物、依赖文件及随附运行时，再用原工具复测。`hf update --rollback` 仅回退有备份的 CLI。上面的独立安装不会创建该备份。
 
 ## 从旧模块迁移
 

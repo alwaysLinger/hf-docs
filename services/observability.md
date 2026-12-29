@@ -67,8 +67,8 @@ import (
 	"context"
 	"net/http"
 
-	"github.com/hyperf/hf/src/telemetry"
-	"github.com/hyperf/hf/src/web"
+	"github.com/hyperf/hf/telemetry"
+	"github.com/hyperf/hf/web"
 )
 
 //hyperf:route GET /preview
@@ -90,7 +90,7 @@ func Preview(r *http.Request, rec *telemetry.Recorder) (web.Response, error) {
 - `X-Request-ID` 接受 1 至 128 个 ASCII 字母、数字或 `_.:-`。`traceparent` 支持 W3C 版本 00，小写十六进制、非零的 Trace ID 与 Span ID、采样标志 00 或 01。普通 HTTP 入口遇到重复或非法的关联头会返回 400。关联 ID 不能作为身份凭证。
 - 日志中的 `duration_us` 使用微秒，Prometheus 直方图使用秒。`sampled=false` 的操作仍会计入指标及结构化日志。日志只记录限定字段，定位业务原因时可用 `telemetry.Current(ctx).RequestID` 补充关联信息，避免记录原始负载、口令或数据库连接串。
 - 需要跨进程关联任务时，生产端用 `telemetry.Job` 构造消息，消费端用 `rec.JobHandler` 包装处理器，两端采用相同的消息格式。模板的字符串任务已经接入，普通注册任务需单独接入。
-- 需要向 OpenTelemetry Collector 导出链路时，使用含 `src/telemetry/otel` 和 `src/telemetry/otlp` 的完整框架模块。默认骨架随附的精简运行时不含这两个包。使用 `otlp.New` 创建导出器，将其传给 `otel.NewProvider`，再用 `otel.NewRecorder(provider, signals.Observe)` 替换原有录制器，保留日志和指标。所有请求及后台任务退出后，在独立的超时上下文中依次调用 `provider.ForceFlush` 和 `provider.Shutdown`。
+- 需要向 OpenTelemetry Collector 导出链路时，使用含 `telemetry/otel` 和 `telemetry/otlp` 的完整框架模块。默认骨架随附的精简运行时不含这两个包。使用 `otlp.New` 创建导出器，将其传给 `otel.NewProvider`，再用 `otel.NewRecorder(provider, signals.Observe)` 替换原有录制器，保留日志和指标。所有请求及后台任务退出后，在独立的超时上下文中依次调用 `provider.ForceFlush` 和 `provider.Shutdown`。
 - OTLP 接收地址要包含完整路径，例如 `http://127.0.0.1:4318/v1/traces`。明文 HTTP 只支持数字回环 IP，其他地址使用 HTTPS。该导出器只发送链路，指标与日志仍走各自通道。批量导出队列有容量上限，采集器长期不可用时可能丢失部分链路。
 
 ## 队列与异常关联

@@ -51,7 +51,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/hyperf/hf/src/queue"
+	"github.com/hyperf/hf/queue"
 )
 
 type Report struct {
@@ -123,7 +123,7 @@ go run . jobs status report-01
 
 ### 为外部消息建立 MySQL 事务回执
 
-使用主模块的 `src/queue/outbox` 包，先通过迁移在业务库执行 `outbox.InboxSchema` 建立 InnoDB 表 `hf_inbox`。不要求生产者写入 `hf_jobs`。给每个逻辑订阅者一个稳定名称，所有副本共用。调用 `(outbox.Store{DB: db}).Inbox("billing", apply)`，检查错误后把得到的处理函数交给消费者。
+使用主模块的 `queue/outbox` 包，先通过迁移在业务库执行 `outbox.InboxSchema` 建立 InnoDB 表 `hf_inbox`。不要求生产者写入 `hf_jobs`。给每个逻辑订阅者一个稳定名称，所有副本共用。调用 `(outbox.Store{DB: db}).Inbox("billing", apply)`，检查错误后把得到的处理函数交给消费者。
 
 `apply` 的签名是 `func(context.Context, *sql.Tx, queue.Message) error`。只在传入的事务里执行本地 SQL，不自行提交、回滚或执行会隐式提交的 DDL。函数返回错误会回滚业务写入和回执。返回成功时两者一起提交，随后驱动才能确认消息。
 
@@ -156,7 +156,7 @@ go run . jobs status report-01
 
 自建服务若在一次调用中发布任务、调度、消费、提交事务并等待确认，单个慢提交可能挡住所有请求。可以用 `queue.NewPartitions` 将互不依赖的任务分开。普通的 `jobs dispatch` 和 `jobs run` 用法不变。
 
-下面的示例需要当前主模块的 `src/queue`、标准库 `context` 和 `fmt`。用 8 个分区时，`invoice-1` 对应下标 `2`。可在仓库根目录运行 `GOWORK=off go test -run '^ExamplePartitions_Do$' ./src/queue` 核对输出。
+下面的示例需要当前主模块的 `queue`、标准库 `context` 和 `fmt`。用 8 个分区时，`invoice-1` 对应下标 `2`。可在仓库根目录运行 `GOWORK=off go test -run '^ExamplePartitions_Do$' ./queue` 核对输出。
 
 ~~~go
 partitions, err := queue.NewPartitions(8)
