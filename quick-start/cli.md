@@ -9,7 +9,8 @@
 | 想做什么 | 命令 | 运行条件 |
 | --- | --- | --- |
 | 查开发工具命令 | `hf list`、`hf list --json`、`hf help build`、`hf help make api` | 只需安装 `hf` |
-| [管理 AI 编程助手技能](skills.md) | `hf skills install`、`hf skills update`、`hf skills uninstall` | 默认当前项目，`-g` 用于当前用户 |
+| [安装与查看 HF Skills](skills.md) | `hf skills install`、`hf skills` | 默认当前项目的 Codex 目录，`-g` 用于当前用户，`--agent claude` 选择 Claude Code |
+| [单独升级、回退或卸载技能](skills.md#只更新技能) | `hf skills update --check`、`hf skills update`、`hf skills update --rollback`、`hf skills uninstall` | 选用安装时的范围和客户端。写入前可用 `--dry-run` 预览 |
 | [诊断本机环境](#环境诊断与-json-输出) | `hf doctor --system`、`hf doctor --system --json` | 可在项目外执行 |
 | [从源码查应用命令](#从源码查询应用命令) | `hf list --app [--json] [DIR]`、`hf help --app COMMAND [SUBCOMMAND ...] [--dir DIR]` | 应用源码、本地 Go 工具链、已就绪的依赖和最新装配 |
 | [从源码运行应用](#从源码运行应用) | `hf run COMMAND [ARG...]`、`hf serve [地址]` | 最新装配、本机 Go 工具链和应用所需配置 |
