@@ -2,6 +2,8 @@
 
 [开发手册](../README.md) · [服务注册与发现](discovery.md) · [指标与追踪](observability.md)
 
+已有 PHP Hyperf 服务使用 `multiplex.default` 时，可直接查看 [PHP 调 Go](#php-hyperf-调用-go-服务)、[Go 调 PHP](#go-调用-php-hyperf-服务) 和[双向联调](#在本机验证双向互通)。
+
 在已有 HTTP 应用中提供跨服务接口，先从 JSON-RPC 开始。服务端用一个 `POST /rpc` 路由接收请求，根据请求体的 `method` 选择方法。客户端和服务端可以共享 Go 请求与响应类型。若已有 Protobuf 契约，可直接接入文末的 gRPC 适配器。
 
 ## 创建服务
@@ -192,6 +194,108 @@ server, err := rpc.NewMultiplexServerWithOptions(2*time.Second, rpc.MultiplexOpt
 ~~~
 
 三个选项分别为缺失的 `id` 补 `null`、将空值 `context` 转为 `[]`、给没有前导斜线的路径补上 `/`。例如 `{"path":"example/echo","data":["ok"],"context":null}` 会命中上例，响应的 `id` 为 `null`。错误映射只作用于框架错误，业务错误保留处理器给出的代码、消息和数据。映射后的响应若超过 1 MiB，会退回原协议错误。若旧客户端需要特定异常字段，用 `rpc.Error.Data` 显式配置可公开的 JSON，避免返回内部异常和堆栈。
+
+## Go 调用 PHP Hyperf 服务
+
+PHP 端启用 `hyperf/rpc-multiplex` 的 `multiplex.default` 协议，将 TCP 监听器的接收回调交给 `Hyperf\RpcMultiplex\TcpServer::onReceive`，分帧采用 `Hyperf\RpcMultiplex\Constant::DEFAULT_SETTINGS`。服务注册名为 `ExampleService`，方法 `echo(string $message): string` 原样返回参数，并保留请求上下文中的 `trace`。先核对实际注册路径为 `/example/echo`。
+
+在 HF 应用中将以下代码保存为 `cmd/mux-call/main.go`。运行 `go run ./cmd/mux-call 127.0.0.1:19505`，地址换成 PHP 服务的监听地址。程序先检查心跳，再发起一次调用，预期输出 `你好 demo-1`。也可先启动[上面的 Go 回显示例](#php-hyperf-调用-go-服务)检查调用代码。
+
+~~~go
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"time"
+
+	"github.com/hyperf/hf/protocol"
+)
+
+func main() {
+	if len(os.Args) != 2 {
+		log.Fatal("usage: mux-call host:port")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := call(ctx, os.Args[1]); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func call(ctx context.Context, addr string) error {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return err
+	}
+	mux, err := protocol.NewMux(conn, 8)
+	if err != nil {
+		conn.Close()
+		return err
+	}
+	defer mux.Close()
+	if err := mux.Ping(ctx); err != nil {
+		return err
+	}
+
+	const request = `{"id":"r1","path":"/example/echo","data":["你好"],"context":{"trace":"demo-1"}}`
+	raw, err := mux.Call(ctx, []byte(request))
+	if err != nil {
+		return err
+	}
+	var reply struct {
+		ID      string
+		Result  *string
+		Error   *struct{ Code int }
+		Context struct{ Trace string }
+	}
+	if err := json.Unmarshal(raw, &reply); err != nil {
+		return err
+	}
+	if reply.ID != "r1" {
+		return fmt.Errorf("unexpected response ID")
+	}
+	if reply.Error != nil {
+		return fmt.Errorf("RPC error %d", reply.Error.Code)
+	}
+	if reply.Result == nil || reply.Context.Trace != "demo-1" {
+		return fmt.Errorf("unexpected echo response")
+	}
+	fmt.Println(*reply.Result, reply.Context.Trace)
+	return nil
+}
+~~~
+
+实际应用可以让多个协程复用同一个 `Mux`。连接交给 `NewMux` 后，读写都通过它进行，最后由持有方调用 `Close`。
+
+- **通道与请求 ID**　`Mux` 只按帧通道分发字节。调用方负责生成独立的 JSON `id` 并核对响应，超出 JavaScript 安全整数范围的业务编号可用字符串传递。心跳使用通道 0，与普通请求共用并发额度。额度用尽时 `Call` 或 `Ping` 会返回 `protocol.ErrBusy`。
+- **业务错误**　`Call` 返回的 Go 错误反映传输和调用状态。成功读到帧仍需检查 `error`。PHP 异常可能携带类名和消息，按业务需要筛选后再对外返回。
+- **超时与断连**　请求写完后若等待响应的上下文被取消，`Mux` 丢弃该通道的迟到结果。远端操作仍可能完成。写帧中断或等待心跳超时可能关闭整条连接。连接断开后显式重建，先核对写入结果再决定是否重试。
+
+切换服务端时，先在相同请求上比较以下行为。表中数字是响应载荷里的 RPC 错误码。
+
+| 请求 | Go 默认服务端 | PHP Hyperf 3.2.9 服务端 |
+| --- | --- | --- |
+| 省略 `id`，路径和参数有效 | 返回 `-32600` | 执行方法，响应 `id` 为 `null` |
+| 未注册的路径 | 返回 `-32601`，上下文为 `[]` | 返回 `404`，错误数据为 `null`，带回本次上下文 |
+| `echo` 缺少必填参数 | 由处理器判断，上例返回 `400` | 参数绑定失败时返回 `400`，错误数据包含异常类、代码和消息 |
+
+### 在本机验证双向互通
+
+在 Linux x86-64 的 HF 框架源码根目录运行以下命令。需安装 Go、支持竞态检测的 C 工具链、Python 3、curl、tar、xz 和 unzip，并允许下载固定版本的依赖。使用新建的临时目录，安装脚本会在其中创建独立的 PHP 运行环境。
+
+~~~bash
+work=$(mktemp -d)
+export HYPERF_PHP_HOME="$work/php"
+bash archive/m2/verify/php-runtime/setup.sh
+make multiplex-interop
+~~~
+
+检查使用本机回环地址和临时端口，无需业务数据库。确认 `TestHyperfMultiplexClient`（PHP 调 Go）与 `TestHyperfMultiplexServer`（Go 调 PHP）都通过。两个方向都要在慢请求尚未返回时收到心跳和快请求的响应，再核对各自的通道、请求标识和上下文。仅建立 TCP 连接或收到 `pong` 不能证明路由和业务响应正确。复测可复用同一运行环境，结束后可清理本次创建的临时目录。
 
 ## TCP 与 gRPC
 
