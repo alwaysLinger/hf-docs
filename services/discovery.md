@@ -130,7 +130,55 @@ curl -fsS http://127.0.0.1:19504/readyz && ./service billing announce
 | Consul 阻塞查询 | `c.Watch(ctx, "billing", pool, 2*time.Second, report)` | 保留最近有效列表，通过 `report func(error)` 报告错误，退避后继续 |
 | 通用定时轮询 | `pool.Watch(ctx, resolver, "billing", 5*time.Second)` | 遇到第一个错误就返回，由调用方决定何时重启、何时停止使用旧数据 |
 
-Consul 客户端默认 HTTP 超时为 4 秒。自定义超时时要大于阻塞等待时长加上该时长的 1/16。错误回调同步执行，应尽快返回。有效的空结果会立即清空节点池，注册中心请求失败则保留旧地址。应用需要监控连续失败时间，必要时通过 `pool.Replace(nil)` 停止向过期节点分配流量。
+Consul 客户端默认 HTTP 超时为 4 秒。自定义超时时要大于阻塞等待时长加上该时长的 1/16。错误回调同步执行，应尽快返回。有效的空结果会立即清空节点池，注册中心请求失败则保留旧地址。需要立即清空时，调用 `pool.Replace(nil)`。
+
+## 限制旧地址的使用时间
+
+后台刷新失败时，节点池默认仍可使用上次的地址。若业务最多容忍 15 秒未确认的地址，在共享池上设置 `pool.SetMaxSnapshotAge(15 * time.Second)` 并检查返回的错误。时限应覆盖正常的轮询间隔或 Consul 阻塞等待、抖动及网络耗时，否则正常运行期间也可能拒绝选址。
+
+- 从本地成功提交列表时开始计时。`Replace`、`Refresh` 和两种 `Watch` 提交相同列表也会重新计时，保留轮询进度和节点摘除状态。失败、无效响应和被舍弃的旧结果不会续期。注册中心返回的数据本身仍可能滞后。
+- 非空列表达到时限时，`Next` 和 `Acquire` 返回 `discovery.ErrStaleSnapshot`，在途调用继续执行。`Len` 仍显示上次列表的大小。成功刷新为空表则立即停止选址，返回 `discovery.ErrNoNodes`。
+- 调整时限不会重新计时。负值返回 `discovery.ErrInvalid` 并保留原设置。设为零后取消限制，池中尚未清除的旧地址可能重新可用。
+
+使用包含此接口的 HF 版本。在应用中创建 `modules/app/snapshot_test.go`，用 Go 的虚拟时钟检查过期和恢复，无需启动注册中心。
+
+~~~go
+package app
+
+import (
+	"errors"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/hyperf/hf/discovery"
+)
+
+func TestSnapshotExpiry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pool := discovery.New()
+		if err := pool.SetMaxSnapshotAge(15 * time.Second); err != nil {
+			t.Fatal(err)
+		}
+		nodes := []discovery.Node{{URL: "http://127.0.0.1:19504/rpc"}}
+		if err := pool.Replace(nodes); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(15 * time.Second)
+		if _, err := pool.Next(); !errors.Is(err, discovery.ErrStaleSnapshot) {
+			t.Fatalf("expected expiry, got %v", err)
+		}
+		if err := pool.Replace(nodes); err != nil {
+			t.Fatal(err)
+		}
+		if n, err := pool.Next(); err != nil || n.URL != nodes[0].URL {
+			t.Fatal(n, err)
+		}
+	})
+}
+~~~
+
+在项目根目录运行 `go test -race -count=1 -run '^TestSnapshotExpiry$' ./modules/app`。预期测试通过。恰好满 15 秒时选址失败，再次提交相同列表后即可选中原地址。
 
 ## Nacos 刷新失败时的旧地址
 
@@ -145,11 +193,11 @@ Consul 客户端默认 HTTP 超时为 4 秒。自定义超时时要大于阻塞�
 | 查询成功，健康列表为空 | 下次选址抛出 `NoNodesAvailableException` | 成功刷新后，选址返回 `discovery.ErrNoNodes` |
 | 随后只发现 B | 自动刷新后向 B 发请求 | 成功刷新后向 B 发请求 |
 
-对于不能接受旧地址的请求，先检查本次 `pool.Refresh(ctx, resolver, service)` 的返回值。使用后台轮询时，记录最近一次成功刷新的时间，超过业务允许的时长后停止分配。服务端下线时先注销，等调用方确认刷新并检查旧节点的实收，再关闭监听。不要把轮询间隔当作最迟停发时间。
+对于不能接受旧地址的请求，先检查本次 `pool.Refresh(ctx, resolver, service)` 的返回值。使用后台轮询时，可[给节点池设定时限](#限制旧地址的使用时间)。服务端下线时先注销，等调用方确认刷新并检查旧节点的实收，再关闭监听。不要把轮询间隔当作最迟停发时间。
 
 跨语言部署还应按协议隔离服务名或分组。上述 PHP 版本的 Nacos 驱动会把异协议和零权重记录交给负载均衡器，Go 的 Nacos 适配器会排除显式协议不匹配或权重非正的实例。需要摘除实例时，应禁用或注销并核对实收。
 
-要在本机复现，按 [RPC 双向互通](rpc.md#在本机验证双向互通) 准备 PHP 环境，安装 JDK 21，在框架源码根目录执行 `make nacos-interop`。其中 `TestHyperfNacosRefresh` 只对实例列表查询注入 503，注册、注销和目录检查直连本机 Nacos。原服务保持监听，便于识别调用旧地址的请求。
+要在本机复现，按 [RPC 双向互通](rpc.md#在本机验证双向互通) 准备 PHP 环境，安装 JDK 21，在框架源码根目录执行 `make nacos-interop`。其中 `TestHyperfNacosRefresh` 只对实例列表查询注入 503，注册、注销和目录检查直连本机 Nacos。原服务保持监听。两次 PHP 查询失败后，Go 在同一个池上启用 1 秒时限并发起调用。预期 Go 返回 `ErrStaleSnapshot`，A 只收到 PHP 的请求。
 
 ## 注册中心配置与下线
 
