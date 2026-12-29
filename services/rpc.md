@@ -96,6 +96,61 @@ curl -sS http://127.0.0.1:19504/rpc \
 
 客户端对标记为幂等的操作，可在策略允许时重试部分传输错误及 HTTP 502、503、504。业务错误和契约不匹配应直接处理。调用方取消不会撤销下游已提交的操作。
 
+## PHP Hyperf 调用 Go 服务
+
+使用 Hyperf 的 `multiplex.default` 客户端时，保留 JSON 打包器和服务名，将节点指向独立的 TCP 监听地址。此协议使用 `path` 和 `data`，与顺序 JSON-RPC 监听器分开部署。用 `go doc github.com/hyperf/hf/rpc.NewMultiplexServer` 确认项目的框架版本提供该入口。
+
+将以下代码保存为 `cmd/echo/main.go` 并运行 `go run ./cmd/echo`。在同机的 PHP 客户端中把 `ExampleService` 的节点设为 `127.0.0.1:19505`，调用 `echo('hello')` 应得到字符串 `hello`。按 Ctrl+C 结束服务。
+
+~~~go
+package main
+
+import (
+    "context"
+    "encoding/json"
+    "errors"
+    "log"
+    "net"
+    "os"
+    "os/signal"
+    "time"
+
+    "github.com/hyperf/hf/rpc"
+)
+
+func echo(ctx context.Context, req rpc.MultiplexRequest) (rpc.MultiplexResult, error) {
+    var args []*string
+    if json.Unmarshal(req.Data, &args) != nil || len(args) != 1 || args[0] == nil {
+        return rpc.MultiplexResult{}, &rpc.Error{Code: rpc.InvalidParams, Message: "Expected one string"}
+    }
+    return rpc.MultiplexResult{Value: *args[0], Context: req.Context}, nil
+}
+
+func main() {
+    ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+    defer stop()
+    server, err := rpc.NewMultiplexServer(2 * time.Second)
+    if err != nil {
+        log.Fatal(err)
+    }
+    if err := server.Handle("/example/echo", echo); err != nil {
+        log.Fatal(err)
+    }
+    ln, err := net.Listen("tcp", "127.0.0.1:19505")
+    if err != nil {
+        log.Fatal(err)
+    }
+    if err := server.ServeTCP(ctx, ln, 64, 8, time.Minute); err != nil && !errors.Is(err, context.Canceled) {
+        log.Fatal(err)
+    }
+}
+~~~
+
+- 每个处理器自行解码 `Data`、`Extra` 和 `Context`。示例为本地回显，实际服务只返回允许公开的上下文字段，省略时返回空数组。业务错误用 `*rpc.Error`，`Data` 可传 JSON 对象或数组。未知路径返回 `-32601`，普通错误或 panic 返回 `-32603`。
+- PHP 默认解码深度为 512。包括响应外层在内，数组和对象最多嵌套 511 层。处理器返回的 JSON 若超过此限制或含未配对的 UTF-16 转义，服务端会返回 `-32603`。
+- 示例最多接入 64 条连接，每条连接允许 8 个并发处理器。超额请求返回 `-32000`，通道 0 仍可收发 `ping` 和 `pong`。各请求沿原通道返回，保持载荷中的 `id`，完成顺序可以不同。Go 调用端可用 `protocol.NewMux`。
+- 单个 JSON 请求或响应上限为 1 MiB，帧长度上限为 2 MiB（含通道号）。示例为每次读写设置 1 分钟期限，处理器预算为 2 秒。断连或停服会取消处理器上下文，停服等待处理器退出。调用下游时务必传递 `ctx`。仅支持 JSON 分支，未提供 PHP 序列化或自动鉴权。
+
 ## TCP 与 gRPC
 
 `rpc.Server.ServeTCP` 可以把已注册的 JSON-RPC 方法暴露在独立的长度前缀 TCP 监听器上，需设置连接数上限和空闲超时。每条连接顺序处理请求，客户端用 `rpc.Exchange` 收发一条消息。HTTP 骨架不会自动开放 TCP 端口。

@@ -131,6 +131,60 @@ go run . jobs status report-01
 - 按 `queue.Encode` 的结果核对内容，计算前将代次归零。任务名、负载或 JSON 对象键顺序变化可能返回 `outbox.ErrMismatch`。隔离冲突消息并排查生产者，避免无限重投。
 - 不同订阅者各执行一次。回执没有自动过期机制，清理前应确认所有重投和人工重放窗口都已关闭。HTTP 调用和其他库的写入仍需各自的幂等保证。
 
+### 向已有 RabbitMQ 交换机发布原始消息
+
+当消费者要求固定的 AMQP 消息格式时，用完整框架模块中的 `rabbit.NewPublisher`。发布方只需连接和向指定交换机写入的权限。交换机、队列和绑定由其他组件维护。原有 `rabbit.New` 会声明队列，`Driver.Publish` 继续编码 HF 消息信封并启用强制路由和确认。
+
+先用 `go doc github.com/hyperf/hf/queue/rabbit.NewPublisher` 核对版本。在隔离环境准备 topic 交换机 `events.topic`，分别用 `events.click.web` 和 `events.click.app` 绑定两个测试队列。把以下函数放入应用，传入由密钥配置提供的 AMQP URL。两个队列应各收到一条对应的原始 JSON，内容类型为 `text/plain`，投递模式为 2。
+
+~~~go
+package app
+
+import (
+    "context"
+    "time"
+
+    "github.com/hyperf/hf/queue/rabbit"
+    amqp "github.com/rabbitmq/amqp091-go"
+)
+
+func PublishClicks(ctx context.Context, url string) error {
+    ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+    defer cancel()
+    publisher, err := rabbit.NewPublisher(ctx, rabbit.PublisherConfig{
+        URL: url, Exchange: "events.topic", Mandatory: false, Confirm: true,
+    })
+    if err != nil {
+        return err
+    }
+    defer publisher.Close()
+    for _, event := range []struct{ key, body string }{
+        {"events.click.web", `{"source":"web","count":1}`},
+        {"events.click.app", `{"source":"app","count":1}`},
+    } {
+        err := publisher.Publish(ctx, event.key, amqp.Publishing{
+            Body: []byte(event.body), ContentType: "text/plain", DeliveryMode: amqp.Persistent,
+        })
+        if err != nil {
+            return err
+        }
+    }
+    return nil
+}
+~~~
+
+| Confirm | Mandatory | 成功返回的含义 |
+| --- | --- | --- |
+| false | false | 客户端写入成功，没有等待发布确认 |
+| true | false | 收到 broker ACK。未匹配队列时消息仍可能被丢弃 |
+| true | true | 收到 ACK 且未被退回。无法路由时用 `errors.Is(err, rabbit.ErrUnroutable)` 判断 |
+
+单独启用 `Mandatory` 会在构造时返回错误。发布确认不能证明消费者已处理消息。超时或断连时消息可能已投递，发布器不会自动重发。上例的两次发布相互独立，若第二次失败，先按业务记录核实结果。
+
+路由键和各层消息头的字段名最多 255 字节。`Headers` 根表之下，表和数组最多嵌套 64 层。AMQP 客户端按有符号 32 位整数编码 Go 的 `int`，超出范围时请显式传入 `int64`。发布器在发送前拒绝超限输入。
+
+长驻服务可复用一个发布器。它串行使用一条连接，每条消息使用独立通道。等待轮次时取消只影响当前调用，传输中取消会中断连接，后续发布需新建发布器。由应用决定缓冲、丢弃和排空策略，停机时先停止接收新消息，等待发送结束再调用 `Close`。
+
 ### RabbitMQ 仲裁队列换主
 
 先在 RabbitMQ 上将目标虚拟主机的默认队列类型设置为 `quorum`，用新队列启动 `rabbit.New`，确认已建立三个副本且多数成员可用。驱动使用服务端默认队列类型，不会自动转换现有经典队列。
