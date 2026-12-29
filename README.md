@@ -13,7 +13,7 @@
 - [命令行](quick-start/cli.md) · [更新、重装（`hf update -f`）和回滚 hf](quick-start/cli.md#更新-hf)、[直连复核主线版本（`--direct`）](quick-start/cli.md#直连复核主线版本)、[命令速查](quick-start/cli.md#命令速查)、[多词命令与旧项目升级](quick-start/cli.md#多词命令与旧项目升级)、[从源码查询应用命令](quick-start/cli.md#从源码查询应用命令)、[从源码运行应用](quick-start/cli.md#从源码运行应用)、[开发时自动重启](quick-start/cli.md#开发时自动重启)、[查看部署包帮助](quick-start/cli.md#查看应用帮助)、[查询版本和路由](quick-start/cli.md#部署环境的只读查询)、[查询装配](quick-start/cli.md#查看命令与装配)
 - [环境诊断与 JSON 输出](quick-start/cli.md#环境诊断与-json-输出) · 核对实际工具链、工作区和安装来源，在脚本里处理错误
 - [生成中间件、请求校验、切面和监听器](quick-start/generators.md) · 将四个入口组合为一个 HTTP 接口
-- [AI 编程助手与 HF Skills](quick-start/skills.md) · 用 `hf skills` 管理项目或全局安装、[查阅离线示例](quick-start/skills.md#按任务查阅离线示例)、[升级旧 CLI 和技能、回退技能](quick-start/skills.md#升级与回退)、[可选的 npx 安装](quick-start/skills.md#使用-npx-安装)
+- [用 hf-assistant 开发 HF 业务应用](quick-start/skills.md) · [查阅离线示例](quick-start/skills.md#按任务查阅离线示例)、[从 hf-framework 升级与回退](quick-start/skills.md#升级与回退)、[使用 npx 安装和迁移](quick-start/skills.md#使用-npx-安装)
 - [应用测试](quick-start/testing.md) · 测试业务逻辑、HTTP 入口和命令
 
 ## 核心组件
