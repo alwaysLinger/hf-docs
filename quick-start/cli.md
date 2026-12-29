@@ -68,7 +68,42 @@ hf version
 
 更新需要本机 Go，默认沿用 Go 的代理和校验设置。工具在临时目录构建并核对模块、版本、平台和 `hf version` 输出。Linux 和 macOS 支持原地更新，要求直接运行名为 `hf` 的可执行文件，文件和安装目录归当前用户所有，其他用户无写权限。安装目录还须可写并支持文件锁、硬链接和原子重命名。遇到符号链接、受管安装或权限问题，请使用原安装渠道，或[在自己的目录安装](install.md#快速安装)。
 
-若替换后自检失败，工具会尝试恢复原文件。若指定的旧版本没有 `update` 命令，可进入更新时显示的安装目录，运行 `./.hf.previous version` 核对备份。确认要覆盖当前工具时，执行 `mv .hf.previous hf` 手动恢复。这会用掉该备份。也可[重新安装](install.md#快速安装)。
+若替换后自检失败，工具会尝试恢复原文件。若指定的旧版本没有 `update` 命令，可[按已核对的提交重新安装](install.md#按提交安装)。
+
+### 另存旧入口的备份
+
+[从 `src` 布局迁移](install.md#从-src-布局迁移)后，`hf update --check` 可能显示有新版本，实际更新却提示 `.hf.previous` 来自旧入口。较早的 CLI 可能只显示 `unrecognized hf backup`。检查版本不验证备份，`go install` 也只替换 `hf`，会留下原备份。新版 CLI 不会自动移动或执行旧入口的备份，也不能直接回滚到该入口。
+
+在 Linux 或 macOS 上，用 `type -a hf` 对照报错中的安装目录。将下方路径换成核对过的绝对路径，在同一终端分步操作。期间不要并行安装或更新。
+
+~~~sh
+hf_bin='/实际安装目录'
+ls -ld "$hf_bin" "$hf_bin/hf" "$hf_bin/.hf.previous"
+~~~
+
+确认目录和两个文件都归自己所有，其他用户不可写，两个文件都是普通可执行文件。发现符号链接、异常权限或来源不明的文件时请停止，保持文件原样。确认安全后，只读取备份的构建信息。
+
+~~~sh
+go version -m "${hf_bin:?}/.hf.previous"
+~~~
+
+仅当 `path` 为 `github.com/hyperf/hf/src/cmd/hf`、`mod` 为 `github.com/hyperf/hf` 且没有模块替换，版本、`GOOS` 和 `GOARCH` 与自己安装过的旧工具相符时，才将备份移入同一目录下新建的私有空目录。以下命令不会覆盖已有归档。
+
+~~~sh
+(
+  set -eu
+  cd -P "${hf_bin:?}"
+  test -f ./.hf.previous
+  test ! -L ./.hf.previous
+  saved=$(mktemp -d "$PWD/.hf-legacy.XXXXXXXX")
+  mv -n ./.hf.previous "$saved/hf"
+  test ! -e ./.hf.previous
+  test -f "$saved/hf"
+  printf '%s\n' "$saved/hf"
+)
+~~~
+
+任一步失败就停止。记下输出的另存路径，确认文件已保存后，重试原来的更新命令并用 `hf version` 核对。成功替换后，新的 `.hf.previous` 保存本次更新前的 CLI。`hf update --rollback` 使用这份新备份，另存的旧文件保持原样。
 
 ### 直连复核主线版本
 

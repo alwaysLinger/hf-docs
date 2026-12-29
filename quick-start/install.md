@@ -189,7 +189,9 @@ GOBIN="$old_bin" GOWORK=off go install github.com/hyperf/hf/src/cmd/hf@605c4902d
 3. 固定模块项目在副本中将 `require` 更新为匹配的精确版本，并检查 `replace`。随附运行时项目用目标 CLI 按原预设和组件选项新建对照应用，核对本地改动后整体更新 `framework/`。不要将两代运行时合并到同一目录。
 4. 在应用副本中设置 `GOWORK=off`。使用旧式切面包装时，先逐包运行 `hf weave`。运行 `hf generate .` 和 `hf check .`，核对生成物与模块变动，再运行 `go test -mod=readonly ./...`。使用编译期切面时改用 `hf go test ./...`。对照原应用的命令、路由和业务测试。
 
-需要回退时，恢复配套的 CLI、应用代码、生成物、依赖文件及随附运行时，再用原工具复测。`hf update --rollback` 仅回退有备份的 CLI。上面的独立安装不会创建该备份。
+如果复用原安装目录，`go install` 会保留原来的 `.hf.previous`。更新时遇到旧入口提示，请先[核对并另存旧备份](cli.md#另存旧入口的备份)。
+
+需要回退时，恢复配套的 CLI、应用代码、生成物、依赖文件及随附运行时，再用原工具复测。`hf update --rollback` 仅回退有兼容备份的 CLI。上面的独立安装不会创建该备份。
 
 ## 从旧模块迁移
 
