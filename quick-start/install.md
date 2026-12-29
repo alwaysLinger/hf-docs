@@ -37,17 +37,17 @@ hf version
 
 ## 直接从 GitHub 安装
 
-默认代理尚未同步主线或返回不完整的模块信息时，可用 Git 直接读取 HF 仓库。以下设置只影响这一条安装命令，保留已有的 `GONOPROXY` 或 `GOPRIVATE` 规则，其他依赖继续使用原来的代理。
+默认代理尚未同步主线或返回不完整的模块信息时，先确认网络策略允许 Git 访问 HF 仓库。以下设置只影响这一条安装命令。`go env GONOPROXY` 读取当前生效的规则，包括从 `GOPRIVATE` 继承的默认值，其他依赖继续按原有规则下载。
 
 ~~~sh
-GONOPROXY="github.com/hyperf/hf,${GONOPROXY:-${GOPRIVATE:-}}" go install github.com/hyperf/hf/cmd/hf@main
+GONOPROXY="github.com/hyperf/hf,$(go env GONOPROXY)" go install github.com/hyperf/hf/cmd/hf@main
 hf version
 ~~~
 
-若刚安装的 `hf` 检查更新时提示 `refusing to downgrade`，先对比 `hf version` 和提示中的目标版本。代理可能缓存了较早的提交，可用相同方式直接检查主线。
+若刚安装的 `hf` 检查更新时提示 `refusing to downgrade`，先对比 `hf version` 和提示中的目标版本。代理可能缓存了较早的提交，可用 [`hf update --check --channel main --direct`](cli.md#直连复核主线版本) 复核。旧版 `hf help update` 未列出 `--direct` 时，可用以下一次性设置。
 
 ~~~sh
-GONOPROXY="github.com/hyperf/hf,${GONOPROXY:-${GOPRIVATE:-}}" hf update --check --channel main
+GONOPROXY="github.com/hyperf/hf,$(go env GONOPROXY)" hf update --check --channel main
 ~~~
 
 ## 从源码安装命令行工具
@@ -216,10 +216,10 @@ hf doctor checkapp
 
 **Go 提示当前目录不属于工作区。** 在框架仓库外创建应用。若应用位于另一个已有 `go.work` 下，可以用 `GOWORK=off go test ./...` 单独测试应用模块。
 
-**执行 `hf update --force` 后版本没变。** `--force` 会重新安装解析到的版本。先用 `hf update --check --channel main --json` 核对 `target`，再与[直接从 GitHub 查询](#直接从-github-安装)的结果比较。确认要使用直连主线时，运行下列命令。它只对本次更新调整代理选择。
+**执行 `hf update --force` 后版本没变。** `--force` 会重新安装解析到的版本。若怀疑代理缓存滞后，按[直连复核主线版本](cli.md#直连复核主线版本)比较两次检查的 `target`。确认网络策略允许直连且要跟随主线时，运行下列命令。
 
 ~~~sh
-GONOPROXY="github.com/hyperf/hf,${GONOPROXY:-${GOPRIVATE:-}}" hf update --channel main
+hf update --channel main --direct
 hf version
 hf list
 ~~~
