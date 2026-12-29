@@ -49,7 +49,7 @@ hf version
 | `hf update --channel main` | 将主线解析为精确版本后安装。Go 伪版本末段是提交号前缀 |
 | `hf update --channel stable` | 只选正式版。没有正式版时退出并保留现有工具 |
 | `hf update --version VERSION` | 将 `VERSION` 替换为完整模块版本或伪版本，可显式降级。分支名和短提交号不能直接用作版本 |
-| `hf update --force` | 即使目标版本和当前版本相同也重新安装。可与 `--version VERSION` 或 `--channel` 一起使用 |
+| `hf update --force` 或 `hf update -f` | 即使目标版本和当前版本相同也重新安装。可与 `--version VERSION` 或 `--channel` 一起使用 |
 | `hf update --rollback` | 无需 Go 和网络，将当前版本与同目录的 `.hf.previous` 备份交换。仅保留上一份备份 |
 
 通过 `go install` 安装的正式版默认跟随 `stable`，伪版本默认跟随 `main`。Go 的构建信息不保留原分支名，从其他分支或指定提交安装的伪版本也采用这一规则。预发布版、本地源码构建或来源不明时，请显式选择渠道或版本。渠道更新不自动降级。默认情况下，目标版本相同会直接返回成功。
@@ -61,7 +61,7 @@ hf version
 
 进度条不估算剩余时间。CI 和重定向输出按步骤各写一行。
 
-需要重装时，`--force` 仍然按选定渠道解析版本并复用 Go 缓存。要保持特定版本，请显式指定 `hf update --version VERSION --force`。它保留权限、降级保护、文件校验和备份，不可与 `--check` 或 `--rollback` 同用。重装成功后，备份会指向重装前的文件。
+`-f` 是 `--force` 的简写。运行 `hf update -f --channel main` 会按主线解析目标版本并复用 Go 缓存。旧版工具的 `hf help update` 若只列出 `--force`，请先使用长参数。要保持特定版本，请显式指定 `hf update --version VERSION --force`。它保留权限、降级保护、文件校验和备份，不可与 `--check` 或 `--rollback` 同用。重装成功后，备份会指向重装前的文件。
 
 `--check` 可配合 `--channel` 或 `--version`。在脚本中用 `hf update --check --json` 获取 `current`、`target`、`channel`、`path` 和布尔值 `update_available`。检查成功均返回 0，失败返回非零并将诊断写到标准错误。检查可能更新 Go 模块缓存。
 

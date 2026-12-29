@@ -10,7 +10,7 @@
 - [变更记录](https://github.com/hyperf/hf/blob/main/CHANGELOG.md) · Beta 适用范围和已知限制
 - [创建第一个服务](quick-start/overview.md) · 访问默认首页、调用接口、修改配置和重启
 - [目录结构](quick-start/structure.md) · 查看项目指南 `AGENTS.md`，区分业务源码、配置和生成文件
-- [命令行](quick-start/cli.md) · [更新、重装和回滚 hf](quick-start/cli.md#更新-hf)、[命令速查](quick-start/cli.md#命令速查)、[多词命令与旧项目升级](quick-start/cli.md#多词命令与旧项目升级)、[从源码查询应用命令](quick-start/cli.md#从源码查询应用命令)、[从源码运行应用](quick-start/cli.md#从源码运行应用)、[开发时自动重启](quick-start/cli.md#开发时自动重启)、[查看部署包帮助](quick-start/cli.md#查看应用帮助)、[查询版本和路由](quick-start/cli.md#部署环境的只读查询)、[查询装配](quick-start/cli.md#查看命令与装配)
+- [命令行](quick-start/cli.md) · [更新、重装（`hf update -f`）和回滚 hf](quick-start/cli.md#更新-hf)、[命令速查](quick-start/cli.md#命令速查)、[多词命令与旧项目升级](quick-start/cli.md#多词命令与旧项目升级)、[从源码查询应用命令](quick-start/cli.md#从源码查询应用命令)、[从源码运行应用](quick-start/cli.md#从源码运行应用)、[开发时自动重启](quick-start/cli.md#开发时自动重启)、[查看部署包帮助](quick-start/cli.md#查看应用帮助)、[查询版本和路由](quick-start/cli.md#部署环境的只读查询)、[查询装配](quick-start/cli.md#查看命令与装配)
 - [环境诊断与 JSON 输出](quick-start/cli.md#环境诊断与-json-输出) · 核对实际工具链、工作区和安装来源，在脚本里处理错误
 - [生成中间件、请求校验、切面和监听器](quick-start/generators.md) · 将四个入口组合为一个 HTTP 接口
 - [AI 编程助手与 HF Skills](quick-start/skills.md) · 项目或全局安装、[按任务查阅离线示例](quick-start/skills.md#按任务查阅离线示例)、[从 48 个旧入口升级到 hf-framework 与回退](quick-start/skills.md#升级与回退)

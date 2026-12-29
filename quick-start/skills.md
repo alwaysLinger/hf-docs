@@ -12,11 +12,11 @@ hf skills
 
 还没有项目时，可先执行 `hf new --preset minimal demo example.org/demo`，进入 `demo` 后再安装。也可以在项目外先用 `hf skills install -g` 安装到当前用户。新版 `hf new` 会创建项目指引 `AGENTS.md`。安装和更新 Skills 不会改写这份文件。
 
-运行 `hf skills` 只读核对本地清单和文件。安装 HF Skills 1.1.0 后，列表中应只出现 `hf-framework`。看到 1.0.5 和 48 个名称时，请先看[升级与回退](#升级与回退)。启动新会话或按客户端要求重新加载。客户端能发现技能，不保证每次都自动选中。
+运行 `hf skills` 只读核对本地清单和文件。安装 HF Skills 1.1.1 后，列表中应只出现 `hf-framework`。看到 1.0.5 和 48 个名称时，请先看[升级与回退](#升级与回退)。启动新会话或按客户端要求重新加载。客户端能发现技能，不保证每次都自动选中。
 
 ## 按任务查阅离线示例
 
-从安装目录的 `hf-framework/SKILL.md` 打开主题索引，按需查看同目录的 `references/`。1.1.0 包含 1 份入口、48 份主题参考和 5 份示例，共 54 个 Markdown 文件。示例可离线阅读。运行前请准备本地 Go 工具链、`hf` 和所需模块缓存。先按第一个示例创建独立应用 `shop`，再从 `shop/` 运行其他示例。下表链接指向主线，已固定版本时以本地文件为准。
+从安装目录的 `hf-framework/SKILL.md` 打开主题索引，按需查看同目录的 `references/`。1.1.1 包含 1 份入口、48 份主题参考和 5 份示例，共 54 个 Markdown 文件。示例可离线阅读。运行前请准备本地 Go 工具链、`hf` 和所需模块缓存。先按第一个示例创建独立应用 `shop`，再从 `shop/` 运行其他示例。下表链接指向主线，已固定版本时以本地文件为准。
 
 | 任务 | 主题 | `references/` 下的示例 | 预期与限制 |
 | --- | --- | --- | --- |
@@ -71,19 +71,19 @@ hf skills
 
 ## 升级与回退
 
-从 1.0.5 升到 1.1.0 时，`hf skills update` 按 `.hf-skills.json` 替换旧版受管的 48 份 `SKILL.md` 和 48 份 `references/checks.md`。第三方技能和用户另存的文件保持原样。若有手改文件或未受管的同名 `hf-framework` 目录，先保存自己的改动，按[冲突处理说明](#团队共享与卸载)处理后再升级。
+自 1.1.0 起，HF Skills 只注册一个入口。1.1.1 补充了 `hf update -f` 的用法。从 1.0.5 升到 1.1.1 时，`hf skills update` 按 `.hf-skills.json` 替换旧版受管的 48 份 `SKILL.md` 和 48 份 `references/checks.md`。第三方技能和用户另存的文件保持原样。若有手改文件或未受管的同名 `hf-framework` 目录，先保存自己的改动，按[冲突处理说明](#团队共享与卸载)处理后再升级。
 
 新版只注册 `hf-framework`。每个旧名称都能在 `hf-framework/SKILL.md` 的 8 组主题中查到，对应 `references/<旧名称>.md`，每份包含步骤和两个场景。原先显式选择 `hf-http` 的客户端配置需改为选择 `hf-framework`，在任务中说明查阅 `hf-http` 主题。原先打开 `hf-http/references/checks.md` 的脚本需改读 `hf-framework/references/hf-http.md`。
 
-两个版本沿用相同的 Markdown 包格式。随附 1.0.5 的 [旧 CLI](https://github.com/hyperf/hf/commit/5d81b90baad1cca6c1a7cca68f7b06b84a6f3f92) 可读取新版包，新 CLI 也可读取旧包。若当前 CLI 自带 1.1.0 且使用默认来源，可离线升级并固定该版。
+两个版本沿用相同的 Markdown 包格式。随附 1.0.5 的 [旧 CLI](https://github.com/hyperf/hf/commit/5d81b90baad1cca6c1a7cca68f7b06b84a6f3f92) 可读取新版包，新 CLI 也可读取旧包。若当前 CLI 自带 1.1.1 且使用默认来源，可离线升级并固定该版。
 
 ~~~sh
-hf skills update --offline --version 1.1.0 --dry-run --json
-hf skills update --offline --version 1.1.0
+hf skills update --offline --version 1.1.1 --dry-run --json
+hf skills update --offline --version 1.1.1
 hf skills --json
 ~~~
 
-核对 `installed_version` 为 `1.1.0`、`pinned` 为 `true`，`skills` 仅含 `hf-framework`。若 `previous_version` 为 `1.0.5`，以下命令可离线恢复原来的 48 个入口和原先的固定状态。
+核对 `installed_version` 为 `1.1.1`、`pinned` 为 `true`，`skills` 仅含 `hf-framework`。若 `previous_version` 为 `1.0.5`，以下命令可离线恢复原来的 48 个入口和原先的固定状态。
 
 ~~~sh
 hf skills update --rollback --dry-run
