@@ -111,6 +111,10 @@ go run . orders check '{"lines":[{"sku":"B2","qty":0,"delivery":"ship"}]}'
 
 缺失字段只执行存在性和条件必填规则。`Nullable: true` 让显式的 `null` 也跳过普通类型与内容检查，但不会跳过 `Required()` 等存在性规则。存在性检查失败后会停止该字段当前规则组的后续检查。若希望其他检查也遇错即停，可设置 `Bail: true`。
 
+在 [PATCH 请求](../web/request.md#用-patch-区分省略和零值)中，`web.Bind` 只把实际传入的字段交给校验器，保留 `false` 和 `0`。例如配额规则 `RequiredIf("enabled", false)` 在停用时要求同时给出配额，传入 `0` 满足该规则。要求键存在且允许空值时，可用 `Present()` 和 `Nullable: true`。
+
+`web.Optional[*string]` 可以绑定 `null`。若启用了 `String()` 且没有设置 `Nullable: true`，校验会拒绝它并返回 422。换成 `web.Optional[string]` 时，`null` 在类型检查阶段即返回 400。上述状态码以启用 `web.JSONExceptions` 为前提。是否有权清空某列由应用判断。
+
 ## 关联字段与自定义规则
 
 | 规则 | 何时生效 |

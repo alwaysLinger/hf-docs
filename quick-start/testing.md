@@ -166,6 +166,53 @@ go test -race -count=1 -run '^TestNotify$' -v .
 
 测试现有业务对象时通过构造函数传入依赖。若需要验证生成的装配，只在独立的临时应用中声明测试 provider 和监听器，再运行 `hf generate .`、`hf check .`，由 `wired.Build` 启动。普通项目沿用生产配置，应用启动后不再更换绑定。
 
+## 测试 PATCH 部分更新
+
+先按[请求绑定示例](../web/request.md#用-patch-区分省略和零值)添加 `modules/app/patch.go`，运行 `hf generate .` 和 `hf check .`。将下面的文件保存为应用根目录的 `patch_test.go`。测试比较整个变更集，能发现漏掉的 `false` 和错误补上的零值。`DecodeJSON` 解码到 `map[string]any` 时用 `json.Number` 保留数字。
+
+~~~go
+package main
+
+import (
+	"encoding/json"
+	"reflect"
+	"strings"
+	"testing"
+
+	"example.org/hello/wired"
+	"github.com/hyperf/hf/hftest"
+)
+
+func TestPreviewEdit(t *testing.T) {
+	c := hftest.New(t, wired.Build)
+	for _, change := range []map[string]any{
+		{},
+		{"enabled": false, "quota": json.Number("0")},
+		{"remark": nil},
+		{"remark": ""},
+	} {
+		rec, err := c.JSON(t.Context(), "PATCH", "/products/preview", change)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hftest.AssertStatus(t, rec, 200)
+		got, err := hftest.DecodeJSON[map[string]any](rec)
+		if err != nil || !reflect.DeepEqual(got, change) {
+			t.Fatalf("changes = %#v, want %#v, error = %v", got, change, err)
+		}
+	}
+	rec, err := c.JSON(t.Context(), "PATCH", "/products/preview", map[string]string{
+		"remark": strings.Repeat("茶", 501),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hftest.AssertFieldError(t, rec, "remark", "length")
+}
+~~~
+
+运行 `go test -race -count=1 -run '^TestPreviewEdit$' .`。四个有效请求都应返回 200，且预览的键和值与输入一致。最后一条备注超长，应返回 422 和 `length`。接入数据库后，还要用独立连接核对落库值、实际更新列和提交后的通知次数，覆盖无权限、跨租户和已软删除的资源。
+
 ## 原生测试入口
 
 也可以直接调用 `app, err := wired.Build()`，检查构建错误后用 `t.Cleanup` 注册清理并检查 `app.Close()` 的错误。用 `app.Call(t.Context(), "service greeting", "Lin")` 执行命令。HTTP 测试创建 `httptest.NewRecorder()`，调用 `app.HTTP.ServeHTTP(rec, req)`，再检查状态码和正文。

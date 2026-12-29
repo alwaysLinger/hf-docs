@@ -30,7 +30,7 @@ $hf-assistant 检查支付回调的幂等处理，覆盖重复通知和并发请
 | 任务 | 主题 | `references/` 下的示例 | 预期与限制 |
 | --- | --- | --- | --- |
 | [创建应用](overview.md#创建应用) | `hf-project` | [example-project.md](https://github.com/hyperf/hf/blob/main/skills/hf-assistant/references/example-project.md) | 创建最小项目，检查装配、运行测试和 `hf run app info` |
-| [给已有服务添加接口](../web/routing.md#注册第一个接口)并[校验输入](../core/validation.md) | `hf-http`、`hf-validation` | [example-http.md](https://github.com/hyperf/hf/blob/main/skills/hf-assistant/references/example-http.md) | 用 `httptest` 验证 `POST /preview` 的成功与校验失败响应 |
+| [给已有服务添加接口](../web/routing.md#注册第一个接口)并[校验输入](../core/validation.md) | `hf-http`、`hf-validation` | [example-http.md](https://github.com/hyperf/hf/blob/main/skills/hf-assistant/references/example-http.md) | 验证 `POST /preview` 的字段校验及 `PATCH /preview` 的省略和零值 |
 | [处理事务](../data/database.md#显式事务) | `hf-database`、`hf-data-recovery` | [example-database.md](https://github.com/hyperf/hf/blob/main/skills/hf-assistant/references/example-database.md) | 用本地模拟驱动检查回滚、提交和提交后回调，无需数据库服务 |
 | [队列失败后重试](../services/queue.md#重试和死信重放) | `hf-queue`、`hf-queue-recovery` | [example-queue.md](https://github.com/hyperf/hf/blob/main/skills/hf-assistant/references/example-queue.md) | 在进程内让同一条消息先失败再重试，无需消息代理 |
 | [定位测试失败](testing.md) | `hf-testing`、`hf-debug` | [example-testing.md](https://github.com/hyperf/hf/blob/main/skills/hf-assistant/references/example-testing.md) | 将 `HF_HTTP_MAX_JSON_BYTES` 设为非法值，复现失败，改为正整数后复测 |
@@ -41,10 +41,11 @@ $hf-assistant 检查支付回调的幂等处理，覆盖重复通知和并发请
 hf generate .
 hf check .
 hf describe routes --method POST --path /preview --json
+hf describe routes --method PATCH --path /preview --json
 go test -count=1 -v -run '^TestPreview$' .
 ~~~
 
-路由表应列出 `POST /preview`。测试分别验证正常标题返回 200 和空白标题返回 422。结果不符时，先查路由是否参与装配，再查[请求类型、大小限制](../web/request.md)和[授权与校验规则](../core/validation.md#处理错误和授权)。
+路由表应列出 `POST /preview` 和 `PATCH /preview`。测试验证正常标题返回 200、空白标题返回 422，并检查部分更新时省略的字段不出现，显式传入的 `false` 仍被保留。结果不符时，先查路由是否参与装配，再查[请求类型、大小限制](../web/request.md)和[授权与校验规则](../core/validation.md#处理错误和授权)。
 
 ## 选择范围
 

@@ -193,6 +193,8 @@ func byCategory(ctx context.Context, db database.Executor, ids []uint64) (map[ui
 | 恢复 | restoring → saving → updating → updated → saved → restored | `orm.Restored` |
 | 查询 | 每条可见记录触发 retrieved | 无 |
 
+处理 [PATCH 输入](../web/request.md#用-patch-区分省略和零值)时，先在事务内检查租户、软删除状态和字段权限。将 `Get()` 返回的已传字段合并到独立副本，保留原快照。没有传入可修改字段时应提前结束。`UpdateDirty` 比较快照与副本，只写值有变化的列。若要按传入的列写入，即使值相同也写，可使用仓储的 `UpdateColumns`，但它只按主键定位，调用方须保证这些约束在写入时仍成立。
+
 无变更的 `UpdateDirty` 仍会读取并检查行，通常只触发 saving、saved，不发送更新通知。直接调用仓储会绕过模型事件和软删除保护。依赖事件实现[缓存失效](cache.md)时，请统一写入入口。
 
 从已有 MySQL 表生成映射可使用 `hf make model --from-db Product products`，通过环境变量 `HF_MYSQL_DSN` 提供连接串。此操作与手写字段规格的生成命令二选一，已存在的文件不会被覆盖。默认要求单列主键，时间列可映射为 `sql.NullTime`。对于 JSON 或自定义字段可手写 `database.Model`，`Values` 按列顺序返回非主键参数，`Dest` 先返回主键指针，再返回各列指针。`orm.JSON[T]` 的 `Valid=false` 表示 SQL NULL，与有效 JSON 文档中的 `null` 不同。

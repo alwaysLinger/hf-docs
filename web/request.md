@@ -9,6 +9,7 @@
 | 路由参数、请求头、Cookie | `r.PathValue("id")`、`r.Header.Get("Accept")`、`r.Cookie("sid")` |
 | 单个查询参数或嵌套 JSON | `web.Inputs(r).Query("page")`、`web.Inputs(r).Post("lines.0.name")` |
 | 路径、查询和正文分别绑定 | `web.Bind` |
+| PATCH 只更新传入的字段 | `web.Bind` 和 `web.Optional[T]` |
 | 只接收 JSON 对象，含嵌套结构体 | `web.BindJSON` |
 | 文件和普通表单字段一起上传 | 给路由挂载 `web.Upload` 后使用 `web.Uploads(r)` |
 
@@ -65,8 +66,78 @@ curl -i 'http://127.0.0.1:19503/products/42/preview?notify=false' \
 
 - `bind` 的第三段 `optional` 允许省略该键。省略时返回 Go 零值，校验期间仍能区分省略和显式传入的零值。需要非空文本时另加 `Required()`。
 - `path` 会解码一次，`query` 和 `form` 遵循 URL 编码规则。表单使用 `application/x-www-form-urlencoded`。`json` 使用 `application/json`。一个结构体只能选择一种正文来源，仅绑定路径和查询时正文必须为空。
-- `Bind` 处理扁平结构体，支持字符串、布尔、整数和 `[]string`。布尔值用 `true` 或 `false`。重复的查询或表单键应绑定到 `[]string`。未知输入键、重复标量、JSON 空值或数字类型错误返回 400。校验的 `Path` 按 `json` 标签命名。
+- `Bind` 处理扁平结构体，支持字符串、布尔、整数和 `[]string`。布尔值用 `true` 或 `false`。重复的查询或表单键应绑定到 `[]string`。未知输入键、重复标量、普通字段收到 `null` 或数字类型错误返回 400。校验的 `Path` 按 `json` 标签命名。
 - `4096` 是原始查询串与请求体各自的字节上限。超出时分别返回 414 和 413，媒体类型不匹配返回 415。两种绑定都会消费正文，请选一种调用。
+
+## 用 PATCH 区分省略和零值
+
+修改商品时，省略 `enabled` 表示保持原状，发送 `false` 表示停用。用 `web.Optional[bool]` 接收这个字段。调用 `v, ok := input.Enabled.Get()`，仅在 `ok` 为真时写入 `v`。如果业务允许清空备注，可用 `web.Optional[*string]` 区分省略、空字符串和 `null`。
+
+在应用根目录用 `go doc github.com/hyperf/hf/web.Optional` 确认运行时支持这个类型。升级 CLI 不会替换已有项目的离线运行时。在[最小应用](../quick-start/overview.md)中新增 `modules/app/patch.go`。这个公开接口只预览变更，不写数据库。
+
+~~~go
+package app
+
+import (
+	"net/http"
+
+	"github.com/hyperf/hf/validation"
+	"github.com/hyperf/hf/web"
+)
+
+type EditProduct struct {
+	Enabled web.Optional[bool]    `bind:"json,enabled,optional" json:"enabled"`
+	Quota   web.Optional[int64]   `bind:"json,quota,optional" json:"quota"`
+	Remark  web.Optional[*string] `bind:"json,remark,optional" json:"remark"`
+}
+
+//hyperf:route PATCH /products/preview
+func PreviewEdit(r *http.Request) (web.Response, error) {
+	input, err := web.Bind(r, 4096, validation.FormRequest[EditProduct]{
+		Authorize: validation.Allow,
+		Fields: []validation.Field{
+			{Path: "remark", Nullable: true, Rules: []validation.Rule{
+				validation.String(), validation.Length(0, 500),
+			}},
+		},
+	})
+	if err != nil {
+		return web.Response{}, err
+	}
+	changes := make(map[string]any)
+	if v, ok := input.Enabled.Get(); ok {
+		changes["enabled"] = v
+	}
+	if v, ok := input.Quota.Get(); ok {
+		changes["quota"] = v
+	}
+	if v, ok := input.Remark.Get(); ok {
+		changes["remark"] = v
+	}
+	return web.JSON(http.StatusOK, changes)
+}
+~~~
+
+运行 `hf generate .`、`hf check .` 后，用 `go run . serve 127.0.0.1:19503` 启动服务，在另一终端发送以下请求。也可以直接运行[应用测试](../quick-start/testing.md#测试-patch-部分更新)。
+
+~~~bash
+curl -i -X PATCH http://127.0.0.1:19503/products/preview \
+  -H 'Content-Type: application/json' -d '{"enabled":false,"quota":0}'
+~~~
+
+| 请求体 | 预览结果 | 写入时的处理 |
+| --- | --- | --- |
+| `{}` | `{}` | 完成授权和资源检查后跳过更新和通知 |
+| `{"enabled":false,"quota":0}` | 保留两个键及其零值 | 只改启用状态和配额 |
+| `{"remark":null}` | `{"remark":null}`，`Get()` 返回 `nil, true` | 有清空权限时写入 SQL NULL |
+| `{"remark":""}` | `{"remark":""}`，得到指向空串的指针 | 写入空串 |
+| `{"enabled":null}` 或 `{"quota":"0"}` | 400 | 无写入 |
+| 备注超过 500 个 Unicode 码点 | 422，`errors.remark` 包含 `length` | 无写入 |
+
+- `bind` 的第三段 `optional` 决定能否省略字段，去掉它时缺键会触发必填校验。`Optional[T]` 只负责记录是否传入。校验仍按 `json` 标签检查原始标量或空值，参见[缺失、空值和类型](../core/validation.md#缺失空值和类型)。
+- 仅支持 `web.Bind` 中的 `json` 来源，`T` 可用字符串、布尔值、带符号或无符号整数（不含 `uintptr`）及其单层指针。包装切片、嵌套包装、双层指针或绑定到查询串均属配置错误。将包装类型留在输入结构体中。用 `Get()` 取值，不要直接将其作为响应或模型字段。`BindJSON` 沿用标准 JSON 解码规则。
+- JSON 键必须精确匹配。重复键、大小写变体、未知键和尾随文档返回 400。结构检查通过后执行授权，再执行字段规则。绑定失败只返回零值结构体和错误。以上状态码以启用 `web.JSONExceptions` 为前提。
+- 实际写入时将 `validation.Allow` 换为业务授权，检查资源归属和每个字段的修改权限，按白名单收集列。`UpdateColumns` 只按主键更新。应在同一事务内检查租户和软删除条件，按数据库并发模型加锁或使用带约束的更新语句。需要模型事件时参见 [ORM 局部更新](../data/orm.md)。
 
 ## 按键读取与嵌套 JSON
 
