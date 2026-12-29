@@ -68,6 +68,14 @@ go test -race -count=1 ./...
 - `hftest.DecodeJSON[T](rec)` 可重复读取响应。结构体要覆盖返回的全部字段，只检查部分内容时可解码为 map。配置了 [JSON 异常处理](../web/request.md)且响应包含字段规则码时，可用 `hftest.AssertFieldError(t, rec, "title", "required")` 同时核对 422、字段和规则。上例的空白输入由业务层拒绝，响应里没有字段错误码，因此用 `AssertStatus` 检查 422。
 - `hftest.AssertCount(t, db, repo, query, 1)` 调用 [Repository.Count](../data/database.md)，由测试指定查询条件和执行器。核对未提交数据时传同一事务，核对已提交结果时用隔离库的写连接。租户和软删除条件由调用方显式指定。查询失败会使测试失败。测试包不会替换服务或自动回滚数据库。
 
+## 准备可复现的测试数据
+
+先在应用中运行 `go list github.com/hyperf/hf/hftest/factory`。如果依赖中有这个包，在测试文件里导入它。用 `base := factory.New(func(id uint64) Order { return Order{ID: id} })` 定义订单。假设 `Order` 还包含 `Paid bool`，可用 `paid := base.State(func(o *Order) { o.Paid = true })` 派生已支付订单。此时 `base.Make(101)` 仍未支付。
+
+`rows, err := paid.MakeMany(101, 3)` 只在内存中生成编号 101、102、103。零条返回空切片，负数和序号溢出会在构造前返回错误。多个 `State` 按声明顺序执行。需要固定时间时，在构造函数中使用测试提供的时间值。每次构造应分配独立的切片、映射和指针，工厂不会深拷贝引用字段。
+
+写入隔离库时，参见[在测试中批量创建商品](../data/orm.md#在测试中批量创建商品)。测试事务只覆盖通过该事务执行的 SQL。若 HTTP 或命令自行提交，请在独立测试库中复核并清理。
+
 ## 原生测试入口
 
 也可以直接调用 `app, err := wired.Build()`，检查构建错误后用 `t.Cleanup` 注册清理并检查 `app.Close()` 的错误。用 `app.Call(t.Context(), "service greeting", "Lin")` 执行命令。HTTP 测试创建 `httptest.NewRecorder()`，调用 `app.HTTP.ServeHTTP(rec, req)`，再检查状态码和正文。

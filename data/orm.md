@@ -67,6 +67,46 @@ go run . products list
 
 `products.Find(ctx, db, 42)` 可按主键读取。`products.Delete(ctx, tx, 42)` 会写入删除时间，普通 `Find` 返回 `sql.ErrNoRows`，`List` 在分页前过滤已删除行。需要查看历史数据时调用 `products.WithDeleted().Find(ctx, db, 42)`。恢复操作使用 `products.Restore(ctx, tx, 42)`，在事务内执行。省略全部三个软删除选项时，`Delete` 会物理删除记录。
 
+## 在测试中批量创建商品
+
+在同一商品应用的 `modules/app/products_test.go` 中加入下面的辅助函数。使用独立测试库，先建好表，确保编号 101 至 103 可用。运行 `go list github.com/hyperf/hf/hftest/factory` 可确认当前依赖包含[测试工厂](../quick-start/testing.md#准备可复现的测试数据)。
+
+~~~go
+package app
+
+import (
+    "context"
+    "database/sql"
+
+    "example.com/inventory/models"
+    "github.com/hyperf/hf/data"
+    "github.com/hyperf/hf/hftest/factory"
+)
+
+func createProducts(ctx context.Context, db *sql.DB) data.Outcome {
+    products, err := productModel()
+    if err != nil {
+        return data.Outcome{State: data.NotStarted, Err: err}
+    }
+    base := factory.New(func(id uint64) models.Product {
+        return models.Product{ID: id, CategoryID: 7, Title: "茶杯"}
+    })
+    rows, err := base.MakeMany(101, 3)
+    if err != nil {
+        return data.Outcome{State: data.NotStarted, Err: err}
+    }
+    return data.Within(ctx, db, func(tx *data.Scope) error {
+        return factory.CreateMany(ctx, tx.Nested, rows, products.Create)
+    })
+}
+~~~
+
+在测试里调用 `out := createProducts(t.Context(), db)`。预期 `out.State == data.Committed` 且 `out.Err == nil`，用独立写连接复查三行。SQL Server 要传 `tx.NestedSQLServer`。复合主键流水可传业务写入函数，签名为 `func(context.Context, *data.Scope, Row) error`。
+
+`CreateMany` 按顺序写入，整批使用一个保存点，每行仍执行模型事件。第 3 行失败时，错误含 `row 3`，可用 `errors.Is` 检查原错。保存点回滚成功后，本批写入和提交钩子都会撤销，已执行的外部操作不会撤销。上例把错误返回给外层，整个事务回滚。若业务允许保留批次之前的写入，可在外层处理预期错误并继续。保存点管理失败时外层仍不能提交。
+
+空批次不打开保存点。取消后停止后续写入，最终状态以 `data.Within` 为准。若 `Committed` 带回调错误，数据已经提交。遇到 `Unknown` 先核对写入结果，两种情况都不要自动重试。
+
 ## 只更新变更列
 
 假设用户修改商品标题时，仓库管理员同时改了分类。`Update` 会写入所有非主键字段。使用 `UpdateDirty` 可以只写本次编辑修改的列，让数据库保留管理员已经提交的新分类。
