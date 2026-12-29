@@ -2,7 +2,42 @@
 
 [开发者手册](../README.md) · [数据库与事务](database.md) · [ORM 模型](orm.md) · [数据库迁移](migrations.md)
 
-`cache.Store` 通过 Redis 存取字节串。适合缓存查询结果、合并同一键的并发回源，以及为短时任务申请独立租约。请先决定缓存键对应哪一份数据、允许陈旧多久、写入数据库后由谁删除缓存。
+单个进程可以用 `cache.Local` 缓存热点查询结果。多个实例需要共享数据、合并同一键的并发回源或申请短期租约时，可用基于 Redis 的 `cache.Store`。两者都存取字节串。请先决定缓存键对应哪一份数据、允许陈旧多久、写入数据库后由谁删除缓存。
+
+## 进程内 LRU 缓存
+
+下面的程序最多缓存 2,000 个商品标题，每个标题的有效期为最后一次写入后的 7 天。在已引入 HF 的 Go 模块中保存为 `cmd/localcache/main.go`，运行 `go run ./cmd/localcache`，无需启动 Redis。
+
+~~~go
+package main
+
+import (
+    "fmt"
+    "time"
+
+    "github.com/hyperf/hf/cache"
+)
+
+func main() {
+    titles, err := cache.NewLocal(2000, 7*24*time.Hour)
+    if err != nil {
+        panic(err)
+    }
+    const key = "product-title:v1:42"
+    titles.Set(key, []byte("茶杯"))
+    value, hit := titles.Get(key)
+    fmt.Println(string(value), hit)
+    titles.Delete(key)
+    _, hit = titles.Get(key)
+    fmt.Println(hit)
+}
+~~~
+
+程序依次输出 `茶杯 true` 和 `false`。服务启动时创建一次缓存，多个请求可并发复用。进程重启后缓存清空，删除只影响当前实例。
+
+- 容量和 TTL 都必须大于零，否则构造函数返回错误。容量按条目数计算。写入新键时若已满，先回收过期条目，否则淘汰最久未使用的条目。
+- 读取命中只更新使用顺序。覆盖写入会重置有效期并将该键标为最近使用。到期即未命中，过期条目在访问或替换时回收。
+- 键可为任意字符串。`Set` 和 `Get` 都复制字节切片。`nil` 和空切片也能命中，请用 `hit` 判断。
 
 ## 配置 Redis
 
