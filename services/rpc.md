@@ -152,7 +152,8 @@ func TestStockFailover(t *testing.T) {
 
 执行 `go test -race -count=1 -v ./modules/app -run '^TestStockFailover$'`。预期测试通过。第一次命中权重较高的 A，503 使 A 暂时摘除。固定退避 10 毫秒后请求 B，返回库存 12。两次尝试共用一个请求 ID 和两秒总期限，服务熔断器记录一次成功调用。
 
-- 最后三个参数依次为是否幂等、节点池和退避函数。没有幂等保证的写入传 `false`，只尝试一次。传入空指针池会返回 `discovery.ErrInvalid`，没有可选节点时返回 `discovery.ErrNoNodes`。两者都不会回退到 `client.Next`。
+- 最后三个参数依次为是否幂等、节点池和退避函数。没有幂等保证的写入传 `false`，只尝试一次。传入空指针池会返回 `discovery.ErrInvalid`。
+- 每次进入选址时先检查非空列表的[快照时限](discovery.md#限制旧地址的使用时间)。退避后再次选址时，若列表已过期且未续期，调用返回 `discovery.ErrStaleSnapshot`，不发送下一次请求。空表或有效期内没有可用、可探测的节点时返回 `discovery.ErrNoNodes`。这些错误都不会回退到 `client.Next`。
 - 响应 ID 不匹配或结果字段类型不符合契约时，返回响应类型的零值和 `rpc.ErrProtocol`，默认计为依赖故障且不重试。普通业务错误保留 `*rpc.Error`，默认不会摘除节点。
 - 需要指数退避时，将最后一个参数换成已校验的 [退避函数](governance.md#rpc-失败后切换节点)。只需自定义选址时可继续使用 `rpc.Invoke`。升级旧应用的随附框架后再使用新增入口。
 
