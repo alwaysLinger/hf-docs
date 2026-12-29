@@ -29,6 +29,41 @@ hf version
 
 运行 `hf update --check` 核对当前版本、目标版本和安装路径，确认后运行 `hf update`。旧版 `hf help` 中没有 `update` 时，先重新执行[快速安装](#快速安装)，再用 `command -v hf` 核对终端实际调用的文件。包管理器安装的工具请通过原渠道更新。目标版本相同时可用 `hf update --force`（简写 `hf update -f`）重新安装。更多选项见[更新 hf](cli.md#更新-hf)。
 
+## 按提交升级工具并离线回退
+
+先在测试应用根目录演练。使用不含密钥的独立应用，确保临时目录位于应用外且可执行程序。用 `type -a hf` 确认当前命令指向自己安装的普通文件，再用 `go version -m "$(command -v hf)"` 确认入口为 `github.com/hyperf/hf/cmd/hf`。把 `REVISION` 设为已核对的目标提交全号。以下命令只更新临时副本。请在同一个终端分步运行，遇错就停止。
+
+~~~sh
+installed=$(command -v hf)
+trial=$(mktemp -d)
+cp "$installed" "${trial:?}/hf"
+cp -R . "$trial/before"
+target=$(cd "$trial" && GOWORK=off go list -m -f '{{.Version}}' "github.com/hyperf/hf@${REVISION:?}")
+"$trial/hf" update --check --version "${target:?}" --json
+~~~
+
+确认 `path` 指向临时工具、`target` 对应目标提交且 `update_available` 为 `true`。显式指定版本也允许降级，请核对方向。检查和安装使用同一个精确版本，即使主线有新提交也不会改变目标。
+
+~~~sh
+"$trial/hf" update --version "${target:?}"
+go version -m "$trial/hf"
+cmp "$installed" "$trial/.hf.previous"
+diff -qr "$trial/before" .
+~~~
+
+构建信息中的 `mod` 应为 `github.com/hyperf/hf` 和目标版本。`cmp` 和 `diff` 成功时没有输出，表示备份与原工具逐字节一致，应用文件（包括运行时、模块、生成物、`dist/` 和已安装的 Skills）没有变化。现在可以断网回退。
+
+~~~sh
+"$trial/hf" update --rollback
+cmp "$installed" "$trial/hf"
+"$trial/hf" version
+diff -qr "$trial/before" .
+~~~
+
+版本应恢复到升级前，两次比较仍应通过。回退只交换当前工具与同目录的 `.hf.previous`，无需 Go 或网络。可分别在升级前、升级后和回退后执行 `GOWORK=off go test -count=1 -mod=readonly ./...` 及同一条应用验收命令。离线测试需提前缓存依赖。测试若会写文件，请在另一份应用副本中运行。
+
+正式更新时，先确认安装目录中已有的备份是否需要另存。每次成功替换（包括用 `-f` 重装）都会刷新唯一的备份。旧入口的备份请[核对后另存](cli.md#另存旧入口的备份)，不明文件保留原样并停止操作。确认后用 `hf update --version "$target"` 更新实际工具，需回退时用 `hf update --rollback`。应用的[依赖升级](#评估应用升级)和 [Skills 更新](skills.md#只更新技能)各自独立。
+
 ## 模块下载范围
 
 通过 Go 模块代理安装或更新时，主线的 HF 模块压缩包仅包含主模块文件。嵌套模块的文件不随主模块下载。已缓存的旧版本大小保持不变。
@@ -115,7 +150,16 @@ python3 -B .github/checks/cli/cli6_distribution.py --remote "$(git rev-parse HEA
 
 远端演练要求当前提交已在 GitHub 公开可读。脚本直连 GitHub 解析完整提交号，保留 Go 公共校验和验证，安装解析出的固定版本并执行 `hf update --check`。新提交的校验和可能尚未同步。重试耗尽后请保留失败信息，稍后在同一提交重试。
 
-两份 JSON 分别记录宿主平台、工具链、版本、耗时、文件大小和 SHA-256。主模块 ZIP 需排除嵌套模块和 Git 工作树的 `.git` 指针文件，压缩后最多 8 MiB，展开后最多 16 MiB。`local-prebuilt` 使用本次生成的临时归档，`cross-build` 只检查目标文件的构建信息，`executed` 为 `false`。这些步骤不会上传程序或创建发行版。
+要比较两个真实提交，在包含起点提交且已推送的干净主线检出中追加以下演练。目标提交应晚于起点，两个提交都要使用 `github.com/hyperf/hf/cmd/hf` 入口。
+
+~~~sh
+python3 -B .github/checks/cli/cli6_distribution.py --remote "$(git rev-parse HEAD)" \
+  --upgrade-from 8e199fe653f93293547ee88cd4cc241590958e45 > "$out/upgrade.json"
+~~~
+
+脚本解析两个提交对应的精确模块版本，在随附运行时和固定模块两类应用中验证工具升级与离线回退。核对报告中的版本、工具及备份摘要、应用逐文件摘要，确认已安装的 Skills 和部署文件也保持原样。
+
+各份 JSON 分别记录宿主平台、工具链、版本、耗时、文件大小和 SHA-256。主模块 ZIP 需排除嵌套模块和 Git 工作树的 `.git` 指针文件，压缩后最多 8 MiB，展开后最多 16 MiB。`local-prebuilt` 使用本次生成的临时归档，`cross-build` 只检查目标文件的构建信息，`executed` 为 `false`。这些步骤不会上传程序或创建发行版。
 
 ## 校验发行包
 

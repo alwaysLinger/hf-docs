@@ -6,7 +6,7 @@
 
 ## 快速入门
 
-- [安装与环境要求](quick-start/install.md) · [模块下载范围](quick-start/install.md#模块下载范围)、从源码或固定提交安装、[隔离验证安装和回滚](quick-start/install.md#隔离验证安装和回滚)、迁移模块路径、[另存旧入口的备份](quick-start/cli.md#另存旧入口的备份)、校验发行包和回退应用
+- [安装与环境要求](quick-start/install.md) · [模块下载范围](quick-start/install.md#模块下载范围)、从源码或固定提交安装、[按提交升级工具并离线回退](quick-start/install.md#按提交升级工具并离线回退)、[隔离验证安装和回滚](quick-start/install.md#隔离验证安装和回滚)、迁移模块路径、[另存旧入口的备份](quick-start/cli.md#另存旧入口的备份)、校验发行包和回退应用
 - [变更记录](https://github.com/hyperf/hf/blob/main/CHANGELOG.md) · Beta 适用范围和已知限制
 - [创建第一个服务](quick-start/overview.md) · 访问默认首页、调用接口、修改配置和重启
 - [目录结构](quick-start/structure.md) · 查看项目指南 `AGENTS.md`，区分业务源码、配置和生成文件
