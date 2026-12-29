@@ -85,6 +85,77 @@ curl -sS http://127.0.0.1:19504/rpc \
 - 参数均为必填。命名参数严格区分大小写，位置参数按字段声明顺序匹配。嵌套结构体始终使用 JSON 对象。缺失、额外、重复或值为 `null` 的字段会被拒绝。
 - 业务需要可空字段、自定义编码或动态 JSON 结构时，可通过 `Server.Handle` 接收原始参数并自行验证。该入口处理单次请求，需要字符串或整数 `id`，不支持批量请求和通知。
 
+## 强类型调用切换节点
+
+库存查询可以安全重试。继续使用上面的 `StockRequest` 和 `StockResult`，让 `rpc.InvokeWithPool` 每次尝试都从同一个节点池选址，并在回报节点健康之前检查响应类型。客户端无需设置 `Next`。应用启动时建池和熔断器，后续调用复用它们。
+
+在 `modules/app/quote_test.go` 中加入以下测试。两个本机 HTTP 端点分别模拟暂时不可用的节点和正常的库存服务。
+
+~~~go
+package app
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/hyperf/hf/discovery"
+	"github.com/hyperf/hf/governance"
+	"github.com/hyperf/hf/rpc"
+)
+
+func TestStockFailover(t *testing.T) {
+	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer a.Close()
+	server, err := rpc.NewServer(time.Second, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rpc.Register(server, "/stock/find", FindStock); err != nil {
+		t.Fatal(err)
+	}
+	b := httptest.NewServer(server)
+	defer b.Close()
+
+	pool, err := discovery.NewResilient(1, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.Replace([]discovery.Node{
+		{URL: a.URL + "/rpc", Weight: 3},
+		{URL: b.URL + "/rpc", Weight: 1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	breaker, err := governance.NewWindowBreaker(5, time.Minute, 15*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &rpc.Client{
+		Timeout: 2 * time.Second,
+		Policy:  governance.Policy{Attempts: 2, Backoff: 10 * time.Millisecond, Breaker: breaker},
+	}
+	got, err := rpc.InvokeWithPool[StockRequest, StockResult](
+		t.Context(), client, "/stock/find", StockRequest{SKU: "A1"}, true, pool, nil,
+	)
+	if err != nil || got.Available != 12 {
+		t.Fatalf("库存查询失败，结果 %v，错误 %v", got, err)
+	}
+	if next, err := pool.Next(); err != nil || next.URL != b.URL+"/rpc" {
+		t.Fatalf("预期仅 B 可用，实际 %v，错误 %v", next, err)
+	}
+}
+~~~
+
+执行 `go test -race -count=1 -v ./modules/app -run '^TestStockFailover$'`。预期测试通过。第一次命中权重较高的 A，503 使 A 暂时摘除。固定退避 10 毫秒后请求 B，返回库存 12。两次尝试共用一个请求 ID 和两秒总期限，服务熔断器记录一次成功调用。
+
+- 最后三个参数依次为是否幂等、节点池和退避函数。没有幂等保证的写入传 `false`，只尝试一次。传入空指针池会返回 `discovery.ErrInvalid`，没有可选节点时返回 `discovery.ErrNoNodes`。两者都不会回退到 `client.Next`。
+- 响应 ID 不匹配或结果字段类型不符合契约时，返回响应类型的零值和 `rpc.ErrProtocol`，默认计为依赖故障且不重试。普通业务错误保留 `*rpc.Error`，默认不会摘除节点。
+- 需要指数退避时，将最后一个参数换成已校验的 [退避函数](governance.md#rpc-失败后切换节点)。只需自定义选址时可继续使用 `rpc.Invoke`。升级旧应用的随附框架后再使用新增入口。
+
 ## 超时与错误
 
 `rpc.Client.Next` 每次尝试都要返回可信的完整端点，可连接[动态节点池](discovery.md)。生成的 `rpc billing` 客户端默认只尝试一次，超时为 2 秒。`rpc.Invoke` 的最后一个参数表示操作是否幂等，只有能够安全重试时才传 `true`。重试次数通过 `client.Policy.Attempts` 设置，包含第一次尝试。多次尝试和退避共用同一个时间预算。
