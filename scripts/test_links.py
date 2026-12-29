@@ -41,7 +41,7 @@ class HandbookLinks(unittest.TestCase):
         hf.mkdir()
         for page in ("README.md", "CHANGELOG.md", "AGENTS.md"):
             (hf / page).touch()
-        skill = hf / "internal/skills/catalog/hf-demo/SKILL.md"
+        skill = hf / "skills/hf-demo/SKILL.md"
         skill.parent.mkdir(parents=True)
         link = "[Guide](https://github.com/hyperf/hf-docs/blob/main/guide.md)"
         skill.write_text(link)
@@ -53,6 +53,12 @@ class HandbookLinks(unittest.TestCase):
         check(self.docs, hf)
         skill.write_text(link.replace("guide.md", "guide.md#missing"))
         with self.assertRaisesRegex(SystemExit, "SKILL.md:1: .*unknown heading"):
+            check(self.docs, hf)
+        skill.write_text(link)
+        reference = skill.parent / "references/hf-http.md"
+        reference.parent.mkdir()
+        reference.write_text(link.replace("guide.md", "guide.md#missing"))
+        with self.assertRaisesRegex(SystemExit, "hf-http.md:1: .*unknown heading"):
             check(self.docs, hf)
 
 
