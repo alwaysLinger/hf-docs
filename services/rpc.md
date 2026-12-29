@@ -119,11 +119,18 @@ import (
 )
 
 func echo(ctx context.Context, req rpc.MultiplexRequest) (rpc.MultiplexResult, error) {
+    var out rpc.MultiplexResult
+    fields, err := rpc.Object(req.Context)
+    var trace string
+    if err == nil && json.Unmarshal(fields["trace"], &trace) == nil && trace != "" {
+        out.Context, _ = json.Marshal(map[string]string{"trace": trace})
+    }
     var args []*string
     if json.Unmarshal(req.Data, &args) != nil || len(args) != 1 || args[0] == nil {
-        return rpc.MultiplexResult{}, &rpc.Error{Code: rpc.InvalidParams, Message: "Expected one string"}
+        return out, &rpc.Error{Code: 400, Message: "Expected one string"}
     }
-    return rpc.MultiplexResult{Value: *args[0], Context: req.Context}, nil
+    out.Value = *args[0]
+    return out, nil
 }
 
 func main() {
@@ -146,10 +153,45 @@ func main() {
 }
 ~~~
 
-- 每个处理器自行解码 `Data`、`Extra` 和 `Context`。示例为本地回显，实际服务只返回允许公开的上下文字段，省略时返回空数组。业务错误用 `*rpc.Error`，`Data` 可传 JSON 对象或数组。未知路径返回 `-32601`，普通错误或 panic 返回 `-32603`。
-- PHP 默认解码深度为 512。包括响应外层在内，数组和对象最多嵌套 511 层。处理器返回的 JSON 若超过此限制或含未配对的 UTF-16 转义，服务端会返回 `-32603`。
-- 示例最多接入 64 条连接，每条连接允许 8 个并发处理器。超额请求返回 `-32000`，通道 0 仍可收发 `ping` 和 `pong`。各请求沿原通道返回，保持载荷中的 `id`，完成顺序可以不同。Go 调用端可用 `protocol.NewMux`。
+- 每个处理器自行解码 `Data`、`Extra` 和 `Context`。示例只返回非空的字符串 `trace`。业务错误用 `*rpc.Error`，`Data` 可传 JSON 对象或数组。
+- PHP 默认解码深度为 512。包括响应外层在内，数组和对象最多嵌套 511 层。处理器返回的 JSON 若超过此限制或含未配对的 UTF-16 转义，服务端默认返回 `-32603`。
+- 示例最多接入 64 条连接，每条连接允许 8 个并发处理器。超额请求默认返回 `-32000`，心跳仍可用。通道 0 只接受 `ping` 并回复 `pong`，其他载荷会关闭连接。各请求沿原通道返回，保持载荷中的 `id`，完成顺序可以不同。Go 调用端可用 `protocol.NewMux`。
 - 单个 JSON 请求或响应上限为 1 MiB，帧长度上限为 2 MiB（含通道号）。示例为每次读写设置 1 分钟期限，处理器预算为 2 秒。断连或停服会取消处理器上下文，停服等待处理器退出。调用下游时务必传递 `ctx`。仅支持 JSON 分支，未提供 PHP 序列化或自动鉴权。
+
+### 业务错误上下文与协议迁移
+
+成功和公开业务错误都可以通过 `MultiplexResult.Context` 返回经过筛选的 JSON 对象或数组。服务端不会自动复制请求字段。升级时检查已有处理器，尤其是同时返回 `Context` 和 `*rpc.Error` 的分支，避免带出令牌等敏感信息。用 `%w` 包装的错误只要能通过 `errors.As` 匹配到有效的 `*rpc.Error`，同样可能公开这些字段。省略上下文、内部错误、超时、panic 或非法响应时，响应上下文为 `[]`。
+
+例如在通道 7 发送以下请求，空参数列表会触发上例的业务错误。
+
+~~~json
+{"id":"r1","path":"/example/echo","data":[],"context":{"trace":"demo-1","extra":"omit"}}
+~~~
+
+通道 7 上的响应保留请求 ID 和 `trace`，不包含 `extra`。
+
+~~~json
+{"id":"r1","error":{"code":400,"message":"Expected one string","data":[]},"context":{"trace":"demo-1"}}
+~~~
+
+核对 PHP 端时同时检查响应帧和异常。Hyperf 的 `DataFormatter::fetch` 在成功分支写入上下文，在错误分支直接抛出 `RequestException`。需要读取错误上下文时，在调用 `fetch` 前从已解包的响应读取 `context`，按调用隔离，勿沿用上一次成功调用的值。
+
+`rpc.NewMultiplexServer` 保留严格的请求校验。缺少 `id` 默认返回 `-32600`，`context: null` 返回 `-32602`，路径按注册串精确匹配，未命中返回 `-32601`。迁移旧服务时，可按需替换上例的构造调用。
+
+~~~go
+server, err := rpc.NewMultiplexServerWithOptions(2*time.Second, rpc.MultiplexOptions{
+    AllowMissingID:   true,
+    AllowNullContext: true,
+    AddLeadingSlash:  true,
+    ProtocolErrors: map[int]rpc.Error{
+        rpc.InvalidRequest: {Code: 400, Message: "Invalid request"},
+        rpc.MethodNotFound: {Code: 404, Message: "Not found"},
+        rpc.InternalError:  {Code: 500, Message: "Internal error"},
+    },
+})
+~~~
+
+三个选项分别为缺失的 `id` 补 `null`、将空值 `context` 转为 `[]`、给没有前导斜线的路径补上 `/`。例如 `{"path":"example/echo","data":["ok"],"context":null}` 会命中上例，响应的 `id` 为 `null`。错误映射只作用于框架错误，业务错误保留处理器给出的代码、消息和数据。映射后的响应若超过 1 MiB，会退回原协议错误。若旧客户端需要特定异常字段，用 `rpc.Error.Data` 显式配置可公开的 JSON，避免返回内部异常和堆栈。
 
 ## TCP 与 gRPC
 
