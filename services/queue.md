@@ -131,9 +131,32 @@ go run . jobs status report-01
 - 按 `queue.Encode` 的结果核对内容，计算前将代次归零。任务名、负载或 JSON 对象键顺序变化可能返回 `outbox.ErrMismatch`。隔离冲突消息并排查生产者，避免无限重投。
 - 不同订阅者各执行一次。回执没有自动过期机制，清理前应确认所有重投和人工重放窗口都已关闭。HTTP 调用和其他库的写入仍需各自的幂等保证。
 
+### 在应用骨架中加入 RabbitMQ
+
+用支持 `--with rabbit` 的 CLI 在空目录生成应用。准备好 Go 模块缓存或可用的模块代理。以下验证只编译发布器，无需启动 RabbitMQ。
+
+~~~sh
+export GOWORK=off
+hf new --preset minimal --with rabbit events example.org/events
+cd events
+mkdir pubcheck
+cat > pubcheck/verify.go <<'EOF'
+package pubcheck
+import "github.com/hyperf/hf/queue/rabbit"
+var _ = rabbit.NewPublisher
+EOF
+go build -mod=readonly ./pubcheck
+go mod tidy
+go build -mod=readonly ./pubcheck
+~~~
+
+两次构建都应成功。默认骨架通过 `replace` 使用 `./framework`，选择 `rabbit` 才会随附 `queue/rabbit` 和 `amqp091-go` 依赖及校验信息。`modules/app/rabbit.go` 提供 `OpenRabbitPublisher`，由业务代码决定何时连接和关闭。它使用已有交换机并启用发布确认。仅选 `rabbit` 不会启动 Redis 队列，单独选 `queue` 也不会引入 AMQP 依赖。两者都需要时用 `--with queue,rabbit`。
+
+已有项目先在副本中按原配置加上 `rabbit` 生成对照项目，按[升级说明](../quick-start/install.md)核对本地改动、随附运行时和模块文件。只运行 `go mod tidy` 无法补齐被本地替换的框架源码。使用 `--require` 时，固定的框架版本须已包含 `rabbit.NewPublisher`。
+
 ### 向已有 RabbitMQ 交换机发布原始消息
 
-当消费者要求固定的 AMQP 消息格式时，用完整框架模块中的 `rabbit.NewPublisher`。发布方只需连接和向指定交换机写入的权限。交换机、队列和绑定由其他组件维护。原有 `rabbit.New` 会声明队列，`Driver.Publish` 继续编码 HF 消息信封并启用强制路由和确认。
+当消费者要求固定的 AMQP 消息格式时，用 `rabbit.NewPublisher`。发布方只需连接和向指定交换机写入的权限。交换机、队列和绑定由其他组件维护。原有 `rabbit.New` 会声明队列，`Driver.Publish` 继续编码 HF 消息信封并启用强制路由和确认。
 
 先用 `go doc github.com/hyperf/hf/queue/rabbit.NewPublisher` 核对版本。在隔离环境准备 topic 交换机 `events.topic`，分别用 `events.click.web` 和 `events.click.app` 绑定两个测试队列。把以下函数放入应用，传入由密钥配置提供的 AMQP URL。两个队列应各收到一条对应的原始 JSON，内容类型为 `text/plain`，投递模式为 2。
 
@@ -142,13 +165,14 @@ package app
 
 import (
     "context"
+    "errors"
     "time"
 
     "github.com/hyperf/hf/queue/rabbit"
     amqp "github.com/rabbitmq/amqp091-go"
 )
 
-func PublishClicks(ctx context.Context, url string) error {
+func PublishClicks(ctx context.Context, url string) (err error) {
     ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
     defer cancel()
     publisher, err := rabbit.NewPublisher(ctx, rabbit.PublisherConfig{
@@ -157,7 +181,7 @@ func PublishClicks(ctx context.Context, url string) error {
     if err != nil {
         return err
     }
-    defer publisher.Close()
+    defer func() { err = errors.Join(err, publisher.Close()) }()
     for _, event := range []struct{ key, body string }{
         {"events.click.web", `{"source":"web","count":1}`},
         {"events.click.app", `{"source":"app","count":1}`},
@@ -183,7 +207,24 @@ func PublishClicks(ctx context.Context, url string) error {
 
 路由键和各层消息头的字段名最多 255 字节。`Headers` 根表之下，表和数组最多嵌套 64 层。AMQP 客户端按有符号 32 位整数编码 Go 的 `int`，超出范围时请显式传入 `int64`。发布器在发送前拒绝超限输入。
 
-长驻服务可复用一个发布器。它串行使用一条连接，每条消息使用独立通道。等待轮次时取消只影响当前调用，传输中取消会中断连接，后续发布需新建发布器。由应用决定缓冲、丢弃和排空策略，停机时先停止接收新消息，等待发送结束再调用 `Close`。
+常驻服务可复用一个发布器。它串行使用一条连接，默认每条消息使用独立通道。等待轮次时取消只影响当前调用，传输中取消会中断连接，后续发布需新建发布器。由应用决定缓冲、丢弃和排空策略，停机时先停止接收新消息，等待发送结束再调用 `Close`。
+
+### 按需声明交换机和复用通道
+
+如需在连接时声明持久化的 topic 交换机，可用以下代码替换上例的构造调用。只有声明交换机需要额外的配置权限。交换机名称不能为空，已有交换机类型或持久化属性冲突时，构造会返回错误。发布器不会创建队列或绑定。
+
+~~~go
+publisher, err := rabbit.NewPublisherWithOptions(ctx, rabbit.PublisherConfig{
+    URL: url, Exchange: "events.topic", Confirm: true,
+}, rabbit.PublisherOptions{
+    DeclareDurableTopic: true,
+    CloseTimeout:        2 * time.Second,
+})
+~~~
+
+只有 `Confirm` 和 `Mandatory` 均为 `false` 时才能设置 `ReuseChannel: true`。复用可减少反复开关通道的开销，但写入成功后仍可能异步收到错误。通道关闭后，下一次发布可能只返回 `queue.ErrClosed`。等待发送结束并检查 `Close` 返回值，以获得已收到的通道错误。`Close` 成功也不能作为发布确认。遇到故障应停止使用该发布器，核实投递结果后再决定是否补发。评估吞吐和延迟时使用相同的路由、消息大小和并发度，并单独核对队列实际收到的消息。
+
+`CloseTimeout` 限制空闲连接的关闭等待时间，零值沿用 5 秒，负值无效。应用停服还需为停止接收、排空和正在执行的发布预留时间。
 
 ### RabbitMQ 仲裁队列换主
 
