@@ -40,7 +40,9 @@ func orderLimit(client *redis.Client) (web.Middleware, error) {
 
 每次尝试独立选点。传输故障和 HTTP 502、503、504 可重试。协议错误、远端内部错误或超时也影响节点健康，但不会因此自动重试。调用方取消不计节点故障。节点和服务的计数均在进程内，前者按尝试计数，后者按最终结果计数。
 
-冷却结束后由下一次 `Acquire` 触发单次探测。使用 `CallWithPool` 时客户端自动回报结果。自行调用 `Acquire` 时必须调用返回的回调，成功传 nil，放弃传 `context.Canceled`，依赖失败传错误。`Next` 跳过已摘除节点，无法触发恢复。全部不可选时返回 `discovery.ErrNoNodes`。`Len` 包含暂时摘除的节点。
+冷却结束后由下一次 `Acquire` 触发单次探测。使用 `CallWithPool` 或 [`rpc.InvokeWithPool`](rpc.md#强类型调用切换节点) 时客户端自动回报结果。自行调用 `Acquire` 时必须调用返回的回调，成功传 nil，放弃传 `context.Canceled`，依赖失败传错误。`Next` 跳过已摘除节点，无法触发恢复。全部不可选时返回 `discovery.ErrNoNodes`。`Len` 包含暂时摘除的节点。
+
+如果半开探测时没有可选节点，熔断器仍等待真实探测。退避期间调用方取消或下一次尝试被本地令牌桶拒绝时，已发生的节点故障仍计入对应节点，本次调用不改变服务熔断状态。进程内 `Policy.Bucket` 会在首次和每次重试选点前扣减，耗尽时返回 `governance.ErrLimited`。
 
 ## 一组服务共同启动和退出
 
