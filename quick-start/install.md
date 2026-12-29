@@ -150,14 +150,14 @@ python3 -B .github/checks/cli/cli6_distribution.py --remote "$(git rev-parse HEA
 
 远端演练要求当前提交已在 GitHub 公开可读。脚本直连 GitHub 解析完整提交号，保留 Go 公共校验和验证，安装解析出的固定版本并执行 `hf update --check`。新提交的校验和可能尚未同步。重试耗尽后请保留失败信息，稍后在同一提交重试。
 
-要比较两个真实提交，在包含起点提交且已推送的干净主线检出中追加以下演练。目标提交应晚于起点，两个提交都要使用 `github.com/hyperf/hf/cmd/hf` 入口。
+要比较两个真实提交，在已推送的干净主线检出中追加以下演练。目标提交应晚于起点，两个提交都要使用 `github.com/hyperf/hf/cmd/hf` 入口。回退时会隔离网络，Linux 需允许 `unshare` 创建用户和网络命名空间，或允许 `strace` 拦截套接字调用。macOS 需提供 `sandbox-exec`。
 
 ~~~sh
 python3 -B .github/checks/cli/cli6_distribution.py --remote "$(git rev-parse HEAD)" \
   --upgrade-from 8e199fe653f93293547ee88cd4cc241590958e45 > "$out/upgrade.json"
 ~~~
 
-脚本解析两个提交对应的精确模块版本，在随附运行时和固定模块两类应用中验证工具升级与离线回退。核对报告中的版本、工具及备份摘要、应用逐文件摘要，确认已安装的 Skills 和部署文件也保持原样。
+脚本解析两个提交对应的精确模块版本，在随附运行时和固定模块两类应用中验证工具升级与离线回退。核对报告中的版本、工具及备份摘要、应用逐文件摘要，确认已安装的 Skills 和部署文件也保持原样。报告的 `isolation` 字段标明断网方式。另一个副本使用模拟的旧代理响应，再通过 `--direct` 查询实时主线，查询结果不会用于安装。
 
 各份 JSON 分别记录宿主平台、工具链、版本、耗时、文件大小和 SHA-256。主模块 ZIP 需排除嵌套模块和 Git 工作树的 `.git` 指针文件，压缩后最多 8 MiB，展开后最多 16 MiB。`local-prebuilt` 使用本次生成的临时归档，`cross-build` 只检查目标文件的构建信息，`executed` 为 `false`。这些步骤不会上传程序或创建发行版。
 
