@@ -44,7 +44,7 @@ def source_pages(framework):
     for name in ("README.md", "CHANGELOG.md", "AGENTS.md"):
         yield framework / name
     yield from sorted((framework / "scaffold").glob("*.md.tmpl"))
-    yield from sorted((framework / "internal/skills/catalog").rglob("*.md"))
+    yield from sorted((framework / "skills").rglob("*.md"))
 
 
 def check(root, framework):
