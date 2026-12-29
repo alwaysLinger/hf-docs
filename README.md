@@ -48,7 +48,7 @@
 ## 异步任务与微服务
 
 - [异步队列、事务去重与 RabbitMQ 换主](services/queue.md) · [在应用骨架中加入 RabbitMQ](services/queue.md#在应用骨架中加入-rabbitmq) · [RabbitMQ 原始消息发布](services/queue.md#向已有-rabbitmq-交换机发布原始消息) · [按键分区](services/queue.md#按键分区处理同步任务) · [同机 Redis 的连接方式](services/queue.md#同机-redis-的连接方式) · [Kafka 与 NATS 换主、NSQ 节点发现](services/brokers.md) · [定时任务](services/scheduler.md)
-- [RPC](services/rpc.md) · [PHP Hyperf 调用 Go 服务](services/rpc.md#php-hyperf-调用-go-服务) · [业务错误上下文与协议迁移](services/rpc.md#业务错误上下文与协议迁移) · [服务注册与发现](services/discovery.md) · [分组注册回滚、限流与节点恢复](services/governance.md)
+- [RPC](services/rpc.md) · [PHP Hyperf 调用 Go 服务](services/rpc.md#php-hyperf-调用-go-服务) · [Go 调用 PHP Hyperf 服务](services/rpc.md#go-调用-php-hyperf-服务) · [本机验证双向互通](services/rpc.md#在本机验证双向互通) · [业务错误上下文与协议迁移](services/rpc.md#业务错误上下文与协议迁移) · [服务注册与发现](services/discovery.md) · [分组注册回滚、限流与节点恢复](services/governance.md)
 
 ## 运行与部署
 
