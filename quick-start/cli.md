@@ -130,12 +130,13 @@ hf update --check --channel main --direct
 | `hf new --with rpc,metrics api example.org/api` | 最小应用加 JSON-RPC 与指标 | Go |
 | `hf new --with sentry,database,queue,metrics checkout example.org/checkout` | [内置组件与传递依赖](../core/components.md)，自动引入 Redis | 就绪检查需要 MySQL 和 Redis |
 | `hf new --with queue worker example.org/worker` | 最小应用加异步队列 | Redis |
+| `hf new --with rabbit events example.org/events` | 最小应用加 [RabbitMQ 发布器](../services/queue.md#在应用骨架中加入-rabbitmq) | 生成时需要 AMQP 依赖，发布时连接 RabbitMQ |
 | `hf new --preset service shop example.org/shop` | 商品目录、缓存、队列、定时任务、RPC 与指标 | MySQL 和 Redis |
 | `hf new orders example.org/orders` | 默认订单示例 | 默认使用本地文件 |
 
 所有预设都会在项目根目录创建 [`AGENTS.md`](structure.md)，并提供默认首页 `GET /`。访问首页可以看到 `{"method":"GET","message":"Hi, HF."}`。已有项目升级工具后不会自动添加首页或覆盖项目指南。
 
-`--with` 适用于最小应用。`cache` 会引入 `orm`，`schedule` 会引入 `queue`。`database`、`redis`、`sentry` 可单独选择。默认随附本地运行时。若已有可从 Go 模块代理下载的版本，可用 `hf new --require VERSION DIR MODULE` 固定依赖。请使用明确的模块版本号。
+`--with` 适用于最小应用。`cache` 会引入 `orm`，`schedule` 会引入 `queue`。`database`、`redis`、`sentry`、`rabbit` 可单独选择。需要 Redis 队列和 RabbitMQ 发布器时用 `--with queue,rabbit`。默认随附本地运行时。若已有可从 Go 模块代理下载的版本，可用 `hf new --require VERSION DIR MODULE` 固定依赖。请使用明确的模块版本号。
 
 ## 生成业务代码
 
