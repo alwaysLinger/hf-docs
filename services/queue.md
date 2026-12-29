@@ -81,6 +81,14 @@ go run . jobs status report-01
 
 返回 `nil` 表示本次执行成功。只有业务结果已经提交后才应该返回成功。依赖暂时不可用时返回普通错误，参数永久无效时返回 `queue.Permanent(err)`。把 `ctx` 传给数据库或外部客户端，让超时和停机可以中止等待。
 
+## 测试队列发布
+
+让待测代码接收 `queue.Publisher`。在测试文件中导入 `github.com/hyperf/hf/hftest/fake`，用 `fake.NewPublisher(errBusy, nil)` 让第一次有效发布失败、第二次成功。第 3 次有效发布返回 `fake.ErrUnexpectedCall`。此时 `Attempts()` 有 3 项，`Published()` 只有 1 项。若不限制次数，用 `fake.NewPublisher()`。只允许一次成功时传入一个 `nil`。
+
+已取消的调用和无效消息也会记录尝试，但不消耗预设。相同 ID 不会自动去重。传入消息和读取快照时都会复制 `Payload`。需要验证任务处理时，将捕获的消息交给 `Worker.Handle`。发布记录不能证明消息代理已持久化或消费者已确认。使用具体驱动的命令仍需隔离服务验证。
+
+参见[出站请求与通知示例](../quick-start/testing.md#验证出站请求和通知)。
+
 ## 选择对应的消费者
 
 | 投递方式 | 启动进程 | 数据和失败处理 |

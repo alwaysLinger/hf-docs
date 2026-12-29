@@ -14,7 +14,7 @@
 - [环境诊断与 JSON 输出](quick-start/cli.md#环境诊断与-json-输出) · 核对实际工具链、工作区和安装来源，在脚本里处理错误
 - [生成中间件、请求校验、切面和监听器](quick-start/generators.md) · 将四个入口组合为一个 HTTP 接口
 - [用 hf-assistant 开发 HF 业务应用](quick-start/skills.md) · [查阅离线示例](quick-start/skills.md#按任务查阅离线示例)、[从 hf-framework 升级与回退](quick-start/skills.md#升级与回退)、[使用 npx 安装和迁移](quick-start/skills.md#使用-npx-安装)
-- [应用测试](quick-start/testing.md) · 用 `hftest` 验证 HTTP、命令和数据库记录，用工厂准备测试数据
+- [应用测试](quick-start/testing.md) · 用 `hftest` 验证 HTTP、命令和数据库记录，用工厂准备数据，[模拟出站请求和通知](quick-start/testing.md#验证出站请求和通知)
 
 ## 核心组件
 

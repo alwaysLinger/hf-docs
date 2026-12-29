@@ -76,6 +76,96 @@ go test -race -count=1 ./...
 
 写入隔离库时，参见[在测试中批量创建商品](../data/orm.md#在测试中批量创建商品)。测试事务只覆盖通过该事务执行的 SQL。若 HTTP 或命令自行提交，请在独立测试库中复核并清理。
 
+## 验证出站请求和通知
+
+要验证“收据服务暂时不可用时只发布一次重试，恢复后只发一次送达事件”，可在测试里显式传入一个 HTTP 客户端、队列发布器和独立事件总线。用 `go list github.com/hyperf/hf/hftest/fake` 确认项目依赖中有这个包。将下面的内容存为应用根目录的 `notify_test.go`。示例只用合成数据，不需要网络和消息代理。
+
+~~~go
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"testing"
+
+	"github.com/hyperf/hf/event"
+	"github.com/hyperf/hf/hftest/fake"
+	"github.com/hyperf/hf/queue"
+)
+
+const endpoint = "https://shop.invalid/receipts?id=42"
+
+func notify(ctx context.Context, client *http.Client, jobs queue.Publisher, bus *event.NamedDispatcher) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+	if err != nil {
+		return err
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	res.Body.Close()
+	if res.StatusCode == http.StatusNoContent {
+		return bus.Dispatch(ctx, "delivered", "42")
+	}
+	if res.StatusCode != http.StatusServiceUnavailable {
+		return errors.New("unexpected receipt status")
+	}
+	msg, err := queue.NewMessage("42", "retry", "receipt")
+	if err != nil {
+		return err
+	}
+	return jobs.Publish(ctx, msg)
+}
+
+func TestNotify(t *testing.T) {
+	tr := fake.NewTransport()
+	if err := tr.Expect("POST", endpoint, fake.Reply{Status: 503}, fake.Reply{Status: 204}); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: tr}
+	jobs := fake.NewPublisher(nil)
+	events, err := fake.NewEvents("delivered")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := notify(t.Context(), client, jobs, events.Bus()); err != nil {
+			t.Fatalf("notification %d failed", i+1)
+		}
+		if n, ok := events.Count("delivered"); !ok || n != i {
+			t.Fatalf("delivered = %d, registered = %v", n, ok)
+		}
+	}
+	if err := tr.Verify(); err != nil {
+		t.Fatal(err)
+	}
+	if sent := jobs.Published(); len(jobs.Attempts()) != 1 || len(sent) != 1 || sent[0].ID != "42" {
+		t.Fatal("expected one retry for receipt 42")
+	}
+}
+~~~
+
+~~~sh
+go test -race -count=1 -run '^TestNotify$' -v .
+~~~
+
+预期 `TestNotify` 通过。第一次返回 503，只记录一条重试消息。第二次由测试主动调用，返回 204，送达事件从 0 次变成 1 次。没有启动后台消费者。
+
+### 判断请求是否符合预期
+
+- 每个测试用自己的 `fake.NewTransport()`，通过 `http.Client{Transport: tr}` 接入。只有使用该传输层的客户端受影响。提前为每个方法和完整 HTTP 或 HTTPS URL 注册一次 `Expect`。查询参数顺序和转义形式参与匹配。每条回复指定 200 至 599 的状态码，可附响应头和正文，或仅设置 `Err` 模拟传输失败。
+- 未匹配、超出预设次数和未经登记的重定向请求返回 `fake.ErrUnexpectedCall`，不会转到真实网络。用 `errors.Is` 判断错误。即使业务处理了错误，`Verify()` 也会报告这些调用和未用完的回复。客户端跟随重定向时，需另行登记下一跳。
+- 请求体最多 1 MiB。请求取消、读取失败或超限时会关闭请求体，记录错误并保留下一条回复。调用方仍要关闭成功返回的响应体。并发调用按读取完成后领取预设的顺序记录。
+- `Calls()` 返回每次请求的快照和结果，含原始 URL、请求头和正文。仅检查所需字段。避免直接打印完整快照或 `http.Client.Do` 返回的原始错误，后者可能带查询参数。
+
+### 判断通知是否到达
+
+用 `jobs.Attempts()` 检查每次发布及其错误，`jobs.Published()` 只包含成功接受的消息。用 `events.Count(name)` 同时核对次数和名称是否已登记。详见[测试队列发布](../services/queue.md#测试队列发布)和[事件计数](../core/events.md#在测试中统计事件)。
+
+测试现有业务对象时通过构造函数传入依赖。若需要验证生成的装配，只在独立的临时应用中声明测试 provider 和监听器，再运行 `hf generate .`、`hf check .`，由 `wired.Build` 启动。普通项目沿用生产配置，应用启动后不再更换绑定。
+
 ## 原生测试入口
 
 也可以直接调用 `app, err := wired.Build()`，检查构建错误后用 `t.Cleanup` 注册清理并检查 `app.Close()` 的错误。用 `app.Call(t.Context(), "service greeting", "Lin")` 执行命令。HTTP 测试创建 `httptest.NewRecorder()`，调用 `app.HTTP.ServeHTTP(rec, req)`，再检查状态码和正文。

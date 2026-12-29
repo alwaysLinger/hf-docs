@@ -62,3 +62,11 @@ go run . notice send
 - 一个监听器返回错误后，发布调用返回该错误，后续监听器不再执行。先前已经写入的文件或发出的请求不会自动撤销。
 - 若事件实现 `IsPropagationStopped() bool`，框架会在每个监听器成功返回后检查是否应停止传播。正常中止不产生错误。
 - 监听器应使用收到的 `ctx` 执行可取消的 I/O。需要持久化、重试或者跨进程处理时，使用[异步队列](../services/queue.md)，并为有副作用的操作设置幂等键。
+
+## 在测试中统计事件
+
+在测试文件中导入 `github.com/hyperf/hf/hftest/fake`。用 `seen, err := fake.NewEvents(name)` 创建独立的具名事件总线，检查错误后将 `seen.Bus()` 交给待测代码。至少登记一个名称，空名和重复名会返回错误。使用上面的 `Created` 事件和 `kernel.Publish` 时，名称为完整包导入路径加 `.Created`，例如 `example.org/hello/modules/notice.Created`。
+
+`seen.Count(name)` 返回次数和是否登记。已登记但未触发返回 `(0, true)`，未登记返回 `(0, false)`。计数监听器优先级为 0，只记录实际到达的事件。高优先级监听器先停止传播或返回错误时，计数不会增加。
+
+首次分发前完成注册。独立总线只能看到交给它的事件。验证生成应用时，在隔离项目中用声明式监听器记录实际调用，保留应用内置总线。参见[出站请求与通知示例](../quick-start/testing.md#验证出站请求和通知)。
