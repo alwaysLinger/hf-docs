@@ -50,6 +50,7 @@ hf version
 | `hf update --channel stable` | 只选正式版。没有正式版时退出并保留现有工具 |
 | `hf update --version VERSION` | 将 `VERSION` 替换为完整模块版本或伪版本，可显式降级。分支名和短提交号不能直接用作版本 |
 | `hf update --force` 或 `hf update -f` | 即使目标版本和当前版本相同也重新安装。可与 `--version VERSION` 或 `--channel` 一起使用 |
+| [`hf update --direct`](#直连复核主线版本) | 本次查询和安装 HF 时绕过 Go 模块代理。可与 `--check` 或 `--force` 搭配，支持两种渠道和固定版本，不能与 `--rollback` 同用 |
 | `hf update --rollback` | 无需 Go 和网络，将当前版本与同目录的 `.hf.previous` 备份交换。仅保留上一份备份 |
 
 通过 `go install` 安装的正式版默认跟随 `stable`，伪版本默认跟随 `main`。Go 的构建信息不保留原分支名，从其他分支或指定提交安装的伪版本也采用这一规则。预发布版、本地源码构建或来源不明时，请显式选择渠道或版本。渠道更新不自动降级。默认情况下，目标版本相同会直接返回成功。
@@ -65,9 +66,24 @@ hf version
 
 `--check` 可配合 `--channel` 或 `--version`。在脚本中用 `hf update --check --json` 获取 `current`、`target`、`channel`、`path` 和布尔值 `update_available`。检查成功均返回 0，失败返回非零并将诊断写到标准错误。检查可能更新 Go 模块缓存。
 
-更新需要本机 Go，沿用 Go 的代理和校验设置。工具在临时目录构建并核对模块、版本、平台和 `hf version` 输出。Linux 和 macOS 支持原地更新，要求直接运行名为 `hf` 的可执行文件，文件和安装目录归当前用户所有，其他用户无写权限。安装目录还须可写并支持文件锁、硬链接和原子重命名。遇到符号链接、受管安装或权限问题，请使用原安装渠道，或[在自己的目录安装](install.md#快速安装)。
+更新需要本机 Go，默认沿用 Go 的代理和校验设置。工具在临时目录构建并核对模块、版本、平台和 `hf version` 输出。Linux 和 macOS 支持原地更新，要求直接运行名为 `hf` 的可执行文件，文件和安装目录归当前用户所有，其他用户无写权限。安装目录还须可写并支持文件锁、硬链接和原子重命名。遇到符号链接、受管安装或权限问题，请使用原安装渠道，或[在自己的目录安装](install.md#快速安装)。
 
 若替换后自检失败，工具会尝试恢复原文件。若指定的旧版本没有 `update` 命令，可进入更新时显示的安装目录，运行 `./.hf.previous version` 核对备份。确认要覆盖当前工具时，执行 `mv .hf.previous hf` 手动恢复。这会用掉该备份。也可[重新安装](install.md#快速安装)。
+
+### 直连复核主线版本
+
+代理可能成功返回缓存的旧提交。通过代理检查 `main` 且显示 `already up to date` 时，文本输出会提示用 `--direct` 复核。`--force` 只重装已解析的版本，不会刷新代理缓存。
+
+先确认网络策略允许访问源仓库。即使设置了 `GOPROXY=off`，加上 `--direct` 也可能访问源站。以下两条命令只检查版本，不替换工具。
+
+~~~sh
+hf update --check --channel main
+hf update --check --channel main --direct
+~~~
+
+对比目标版本和提交号前缀。脚本可给两条命令都加上 `--json`，比较 `target` 和 `update_available`，JSON 字段保持不变。确认要跟随主线后，用 `hf update --channel main --direct` 更新，再运行 `hf version`。
+
+`--direct` 只在本次命令中将 `github.com/hyperf/hf` 加入 Go 当前生效的 `GONOPROXY`，保留原有规则、其他依赖的代理选择、校验策略和渠道的防降级保护。全局配置不变，Go 仍可复用本地缓存。旧版工具可[临时设置 GONOPROXY](install.md#直接从-github-安装)。
 
 ## 选择应用骨架
 
@@ -370,6 +386,6 @@ HF_APP_VERSION=1.2.0 HF_APP_COMMIT=abc1234 hf build .
 
 构建不会改写 `main.go`。修改声明后先运行 `hf generate .`。已有 `dist/` 时，请先移走旧目录或使用[覆盖构建](#覆盖构建)。内置查询在进入 `main` 前返回，无需应用配置、数据库或 Redis，也不会监听端口。Go 的包初始化仍会执行，避免在包级变量或 `init` 中连接外部服务。
 
-若提示 `unknown command "--help"`，请通过 `hf version` 和 `type -a hf` 核对构建工具，再用更新后的工具重新构建。`hf update --force` 会重装解析到的版本。遇到代理延迟时，参照[直连说明](install.md#直接从-github-安装)检查版本。
+若提示 `unknown command "--help"`，请通过 `hf version` 和 `type -a hf` 核对构建工具，再用更新后的工具重新构建。`hf update --force` 会重装解析到的版本。遇到代理延迟时，可[直连复核主线版本](#直连复核主线版本)。
 
 `hf build`、`hf run` 和 `hf dev` 会编入内置查询。直接 `go build`、`go run .` 以及 `hf go build`、`hf go run` 不会添加这些查询。构建使用临时 Go overlay，项目根目录若有同名的 `000_hf_app_help.go` 或在 `GOFLAGS` 中另设 `-overlay`，构建会报错并保留原文件。
