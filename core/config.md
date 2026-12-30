@@ -91,7 +91,7 @@ HF_CFG__COMPONENTS__MAILER__LIMIT=5 go run . mailer info
 
 多个提供器返回相同的键时，对象递归合并，列表依次追加，重复标量收集成列表。例如两个提供器先后给出 `limit=3` 和 `limit=5`，结果是 `[3,5]`，无法直接解码为整数。要把重试次数改成 5，请使用环境配置覆盖默认值。
 
-声明了 `path=` 或使用带错误返回值的签名后，生成器会提供 `wired.BuildContext(ctx)`。应用可以传入有期限的启动上下文，`wired.Build()` 仍可直接使用。加载器按顺序执行，遇到错误即终止。提供器应主动响应取消并释放临时资源。返回错误的诊断隐藏原错误文本，调用方仍可用 `errors.Is` 或 `errors.As` 识别原因。启动上下文的有效期见[生命周期](lifecycle.md)。
+当前生成器在运行时支持 `kernel.BuildContext` 时提供 `wired.BuildContext(ctx)`。应用可以传入有期限的启动上下文，`wired.Build()` 仍可直接使用。加载器按顺序执行，遇到错误即终止。提供器应主动响应取消并释放临时资源。返回错误的诊断隐藏原错误文本，调用方仍可用 `errors.Is` 或 `errors.As` 识别原因。启动上下文的有效期见[生命周期](lifecycle.md)。
 
 ## 按环境覆盖配置
 
@@ -140,3 +140,29 @@ HF_CFG__COMPONENTS__MAILER__LIMIT=5 go run . mailer info
 `repo.Set` 更新的是当前仓库，已经注入的结构体保留原值。要取得新的快照，请调用 `config.Decode[Options](repo, "components.mailer")`。
 
 `hf generate` 和 `hf check` 只检查装配。`hf doctor` 可预检部署文件和运行参数，不会执行提供器、构造器或自定义校验。部署前应使用目标环境的实际配置启动应用。
+
+## 设置受管 HTTP 时限
+
+`kernel.RunContext` 启动的 HTTP 服务会在 Boot 后确定以下网络时限。配置文件用 Go 时长字符串，Go 提供器也可用 `time.Duration`。负值和缺少单位的非零数字会使启动失败。设为 `"0s"` 可单独关闭一项。请求头另有 5 秒上限。
+
+| 配置键 | 默认值 | 计时范围 |
+| --- | --- | --- |
+| `http.read_timeout` | `30s` | 读取请求头和正文的总时间 |
+| `http.write_timeout` | `60s` | 从读完请求头到写出响应，包含等待正文与处理业务的时间 |
+| `http.idle_timeout` | `90s` | 保活连接等待下一个请求的时间。关闭后不会沿用读取时限 |
+
+允许上传持续两分钟并预留一分钟处理和响应时间时，可在启用配置文件的应用中，将以下键合并进 `config/local.json`。保留已有 `http` 字段。
+
+~~~json
+{
+  "http": {
+    "read_timeout": "2m",
+    "write_timeout": "3m",
+    "idle_timeout": "90s"
+  }
+}
+~~~
+
+执行 `hf check .`，重启应用后用正常 JSON 请求和预期时长的上传分别验证。若文件中已有上述字符串键，可用 `HF_CFG__HTTP__READ_TIMEOUT=150s` 覆盖读取时限。单独增加字节上限无法延长读写时间。
+
+这些时限作用于监听器上的所有路由。流式响应宜放在独立的监听器上，显式关闭写入时限，并为每个流管理取消和空闲期限。自建服务可用 `application.ServeWithTimeouts` 传入 `application.HTTPTimeouts`，其中各字段零值表示关闭。原有 `application.Serve` 只设置请求头时限。网络超时无法强行停止仍在计算的处理器，也无法判断写操作是否已提交。

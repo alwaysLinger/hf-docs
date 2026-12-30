@@ -30,7 +30,7 @@ hf make service greeting hello
 
 ## 一次请求的执行过程
 
-应用启动时，`main.go` 调用 `wired.Build()` 装配配置、共享依赖、监听器和路由。运行 `go run . serve` 时，`kernel.Run` 收到 `serve` 参数，启动 HTTP 服务。
+新项目的 `main.go` 先监听退出信号，再通过 `wired.BuildContext(ctx)` 装配配置、共享依赖、监听器和路由。运行 `go run . serve` 时，`kernel.RunContext` 启动 HTTP 服务。已有项目可以[对照新入口迁移](../core/lifecycle.md#迁移已有入口)。
 
 以 `POST /services/greeting` 为例，请求到达后会经过以下步骤。
 

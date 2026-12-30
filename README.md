@@ -28,7 +28,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 | 开发任务 | 相关章节 |
 | --- | --- |
-| 配置应用，初始化和释放资源 | [配置](core/config.md) · [应用生命周期](core/lifecycle.md) |
+| 配置应用，初始化和释放资源 | [配置](core/config.md) · [应用生命周期](core/lifecycle.md) · [启动信号](core/lifecycle.md#迁移已有入口) · [HTTP 时限](core/config.md#设置受管-http-时限) |
 | 注册服务、绑定接口、[区分共享与按次实例](core/di.md#区分共享与按次实例) | [依赖注入](core/di.md) · [组件开发](core/components.md) |
 | 在一次调用内传值、并行执行任务 | [调用上下文与并行任务](core/context.md) |
 | 让多个监听器处理同一事件、[选择首次发布的时机](core/events.md#选择首次发布的时机) | [事件与监听器](core/events.md) |
