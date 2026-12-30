@@ -119,6 +119,8 @@ type Principal struct
 
 ### 响应、异常与事件
 
+调用 `NewServer` 时，如果 `Options.Events` 使用的是内建的 [`*event.Dispatcher` 或 `*event.NamedDispatcher`](context.md#event)，框架仅在对应事件有监听器时复制响应头和正文。`Handled` 与 `Terminated` 各用一份快照，同一阶段的监听器共享快照，请只读访问。监听器返回错误会中止该阶段的后续分发，框架仍会继续写出或收尾。自定义总线及包装器仍通过 `Events.Dispatch` 收到完整事件，无需实现 `DispatchLazy`。
+
 把 `ReportFailures(signals)` 放在追踪中间件内侧，传入[已启用异常记录的 `Signals`](telemetry.md#telemetry)。在 `App` 中，无论通过全局中间件、路由中间件还是直接包裹处理器接入，框架都会在异常链生成响应后判断返回的错误。同一请求中重复使用同一份 `Signals` 只报告一次异常。若外层超时可能早于内层处理器启动，请把报告器放到超时中间件外侧。已登记的报告器按收尾时的超时结果记一次，迟到的下游返回不会改写结果。子协程需要自行处理 panic 和资源释放，请勿在作用域关闭后继续使用请求资源。
 
 普通业务错误映射为 4xx 时不告警。异常链将 403 错误映射为 503，或处理器直接返回 5xx 且错误为空时，都会报告异常。处理器返回 `context.DeadlineExceeded` 时，即使响应为 408 仍记为 `timeout`。正常取消不告警，向外传播的 panic 按 `panic` 记录。脱离 `App` 单独调用时没有异常链，只能依据显式 HTTP 错误和处理器返回值判断。升级已有应用时，请先[核对实际依赖版本](README.md#确认应用实际使用的版本)。
