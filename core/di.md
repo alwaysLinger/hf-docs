@@ -149,6 +149,18 @@ func Size(_ context.Context, _ []string, files *di.Lazy[*os.File]) (string, erro
 
 自行托管应用时，可以在 `app, err := wired.Build()` 成功后用 `reader, err := di.Get[*storage.Reader](app.Container)` 取已注册的实例。手动获取要求类型键精确匹配。只通过方法集隐式匹配到的接口可以出现在注入参数中，但要直接按接口从容器获取，需要显式注册该接口键。处理完所有调用后由宿主关闭应用。
 
+## 核对入口依赖
+
+在同一应用目录、同一组构建标签、工作区和配置来源下，运行 `hf generate .` 和 `hf check .`。以应用的实际名称查询，例如 `hf explain 'job greeting'`、`hf explain 'service greeting'` 或 `hf explain 'POST /services/greeting'`。
+
+1. 先看处理函数属于应用模块、组件模块还是随附的运行时服务。相同包名不表示同一个模块，请核对完整导入路径。
+2. 再看每个参数选中的工厂。共享实例标为 `shared`，本次调用的值标为 `scoped value`，单独缓存的绑定标为 `separate binding`。接收句柄的入口应检查句柄类型和实际取值位置。RPC 服务和任务注册表是入口依赖，和每次调用时取出的业务对象分开核对。
+3. 用 `hf build .` 生成产物，连续执行两次请求或任务。核对业务对象的标识和清理记录。生成代码中只出现一次工厂声明，仍可能在每次调用时创建新实例。
+
+Go 类型别名沿用原类型的身份。例如 `type Word = string` 可以用于命令参数 `[]Word`。用 `type Word string` 定义的新类型有独立身份。RPC 和任务的业务值仍须是受支持的导出结构体。别名不会解除作用域冲突，也不会让当前构建未选中的文件参与装配。若旧清单曾记录包内私有别名，升级后先运行一次 `hf generate .`，检查输入是否改为可引用的类型名，再执行 `hf check .`。
+
+如果目标队列已为追踪保留 `hf.trace.v1.`，普通任务名不能使用这个前缀。生成器会定位冲突的声明。旧运行时没有这项限制时，可以先改名并处理积压，再升级运行时。
+
 ## 排查装配问题
 
 先用 `hf explain 'store shared'` 查看实际选中的工厂、字段名、绑定来源和源码位置。还可以用完整包路径加符号名或接口名查询。`wired/manifest.json` 的 `construction` 按依赖在前的顺序列出声明。独立绑定的工厂只出现一次，缓存方式看 `separate` 标志。

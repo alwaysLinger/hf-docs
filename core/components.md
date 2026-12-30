@@ -91,6 +91,7 @@ hf component remove --dry-run --json example.org/addons/audit
 | `module` | `go.mod` 中的版本变化，包括新增的间接依赖 |
 | `component` | 注册变化和保留项。`via` 标识最先发现该依赖的上级组件。若还有其他引用，移除一个入口后组件仍会保留 |
 | `command` | 新增或移除的应用命令，以及帮助信息的改动 |
+| `entry` | HTTP、命令、RPC 或任务入口的处理函数、依赖来源与生命周期变化。按[入口依赖](di.md#核对入口依赖)检查改动前后的符号和模块 |
 | `config` | 保留的 `config/components/*.json`。与发布模板的字节不一致就标记 `differs`，只改格式也会触发 |
 
 带版本的替换会显示实际模块路径和版本。`unknown` 表示工具无法核实版本。预览不会锁定依赖。正式安装或移除前，复核版本及本地修改，并在项目根目录运行命令或显式指定根目录。
