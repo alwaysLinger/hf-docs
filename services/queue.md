@@ -12,7 +12,7 @@
 | --- | --- | --- |
 | `jobs dispatch` 读取标准输入 | `jobs run` | 注册任务，Redis 持久化重试状态和死信，支持查询与人工重放 |
 | `jobs publish MESSAGE` | `jobs work` | 注册任务的普通 Redis Stream。最终失败的消息保持待确认状态，修复后再接管 |
-| `POST /jobs/{id}` 或 `schedule` | `worker` | 示例字符串任务，结果通过 `GET /jobs/{id}` 读取 |
+| `POST /jobs/{id}` 或 `schedule` | `worker` | 示例字符串任务，结果通过 `GET /jobs/{id}` 读取，可[设置保留期](#字符串任务的可选保留策略) |
 
 三个入口使用独立的 Stream，启动 HTTP 服务也不会自动启动消费者。需要在进程重启后保留重试次数、查询失败原因或人工重放时，选择第一行的 `jobs dispatch` 和 `jobs run`。
 
@@ -267,6 +267,64 @@ func refundHandler(db *sql.DB) queue.Handler {
 Redis 默认保留成功记录 24 小时，死信保留到重放。合理设置持久化和容量，避免未完成的任务被驱逐。业务唯一约束要覆盖全部重试和人工重放周期，不能只依靠 Redis 的记录保留期。停机时发送终止信号后等待消费者退出，给在途任务留足清理时间。
 
 自行接入消息系统时，用 `queue.NewMessage` 构造消息，调用 `queue.Publisher.Publish` 投递。`queue.Driver` 提供消费和关闭接口。若用 `reliable.Queue` 管理延迟与重试，即使 RabbitMQ 或 Kafka 负责传递消息，任务状态仍保存在 Redis。为领取凭据单独配置投递目标，避免与普通业务消息混用。
+
+### 字符串任务的可选保留策略
+
+如果应用持续接收 `POST /jobs/{id}` 或 `schedule` 投递的任务，先决定结果要保存多久、何时允许复用 ID，以及是否需要回放历史票据。启用商品示例时，`POST /items/{id}/jobs` 也走这条路径。消费命令是 `worker`。
+
+| 入口 | 成功记录与定时槽 | 字符串结果 | 票据与消费者 |
+| --- | --- | --- | --- |
+| 默认 `tasks.New` | 24 小时 | 不设过期时间 | 确认后仍保留票据，退出后保留消费者 |
+| 显式选择 `tasks.NewExclusive` | 默认 24 小时 | 默认 48 小时 | 单组确认后删除该票据，正常退出时尝试移除本次没有待确认项的消费者 |
+
+需要共享流、回放历史或长期保留结果时，继续使用原入口并规划容量。这里管理的是 `<prefix>:tasks|stream`。注册任务的 `jobs dispatch`、`jobs run` 和 `jobs replay` 使用 `:durable`，`jobs publish` 和 `jobs work` 使用 `:registry`，两者都有自己的流。不要用 `jobs replay` 处理字符串任务的死信。
+
+#### 启用独占模式
+
+1. 在应用根目录运行 `GOWORK=off go doc github.com/hyperf/hf/starter/tasks.NewExclusive`。找不到方法时，先[升级固定模块或随附运行时](../quick-start/install.md#升级和回退)。已有项目还要对照新版模板更新 `Worker` 的退出处理，避免将取消时的清理失败当作正常停机。只升级 CLI 不会更新已有项目。
+2. 确认票据流只供 `jobs` 消费组使用。同一组可以有多个消费者。工作进程要求 Redis 7.0 以上，依赖 Lua 的 `redis.acl_check_cmd`。Redis 6.2 可继续使用默认入口。
+3. 在生成应用的 `modules/app/queue.go` 中，替换 `NewTasks` 里的构造调用，保留错误检查。让 HTTP 服务、调度器和工作进程使用相同版本、任务前缀和保留策略。
+
+~~~go
+jobs, err := tasks.NewExclusive(client, prefix, rec, tasks.Retention{
+    Success: 24 * time.Hour,
+    Result:  48 * time.Hour,
+})
+~~~
+
+两个字段分别用零值选择默认值，非零时长须为整数毫秒。`Success` 不得短于 5 秒的执行租约，`Result` 不得短于 `Success`。成功记录从任务完成时计时，结果从首次写入时计时。重复提交或重复投递不会刷新仍在保留期内的结果。
+
+只要成功记录或结果仍在，同值重提不会重新入队，异值返回 `tasks.ErrConflict`，HTTP 状态为 409。结果可能先过期，此时 `Result` 返回 `tasks.ErrNotFound`，查询接口返回 404。同值提交即使收到 202，也不会补写已过期的结果。两者都过期后才可将原 ID 用于新任务。死信仍保留。订单等长期不能重复的业务要另存幂等记录。
+
+直接使用可靠队列时，可调用 `q.PublishIfNoResult(ctx, msg, resultKey)`。当前队列使用独立 Redis 实例的 `*redis.Client`。给这个 ID 使用独立的字符串结果键，避免和任务、索引及其他 ID 的结果键冲突。检查结果和调度在同一脚本里完成。返回值依次为结果字符串、`found` 和错误。先检查错误，再在 `found` 为真时比较业务内容。方法不会写入结果或延长保留期。
+
+#### 核对权限与切换顺序
+
+自定义 Redis 账号要对实际任务前缀拥有相应权限。沿用可靠队列及结果读写权限，允许执行 `EVALSHA` 和 `EVAL`，发布脚本还会读取结果键。流的创建、发布、消费和接管需要 `XGROUP CREATE`、`XADD`、`XREADGROUP`、`XAUTOCLAIM`、`XPENDING` 和 `XCLAIM`。独占模式在消费前还检查 `XINFO GROUPS`、`XACK`、`XDEL` 和 `XGROUP DELCONSUMER`。检查失败时消费组可能已经创建，并行的发布操作也可能已经写入票据。修复权限后先核对积压和待确认项。
+
+确认时若发现第二个组，当前组只确认，不删除共享票据。恢复单组后，新确认的票据又会删除，不能靠临时增加消费组保留历史。单组消费期间撤销删除权限，驱动会在确认前报错，待确认项应留给有权限的进程接管。若仅在退出时移除消费者失败，检查 `XINFO CONSUMERS` 和 `XPENDING`，不要据此重做已成功的业务。
+
+建议为字符串任务单独分配新前缀。全局 `redis.prefix` 还影响其他组件。只切换字符串任务时，在 `NewTasks` 中单独为 `tasks.NewExclusive` 设置前缀。先停止旧写入，排空旧任务，核对死信并按需归档结果，再停掉旧消费者。不同前缀之间不会共同去重。复用旧前缀时，历史结果不会补设过期时间，已确认的旧票据不会批量删除。新进程若接管旧的待确认票据，完成单组确认后会删除该票据。回退前同样要停写、排空并核对数据。回退代码无法恢复已删除的票据或已到期的结果。
+
+#### 处理异常退出
+
+进程异常退出后，先让健康进程接管待确认列表并完成处理。不得只按空闲时长批量移除消费者。以下脚本只供维护窗口使用。先停掉这个任务前缀下的所有工作进程，确认不会自动拉起，再逐个处理已确认退出的消费者。
+
+维护账号需能查看 `XINFO CONSUMERS`、查询 `XPENDING`、执行 Lua 及 `XGROUP DELCONSUMER`。将 `<prefix>:tasks|stream` 作为唯一的键，两个参数依次为 `jobs` 和 `XINFO CONSUMERS` 返回的完整消费者名称。检查和移除必须在同一次脚本调用中完成。
+
+~~~lua
+if #ARGV ~= 2 or ARGV[1] ~= 'jobs' or #ARGV[2] ~= 45 or not string.match(ARGV[2], '^ephemeral%-hf%-%x+$') then
+    return redis.error_reply('invalid consumer')
+end
+if #redis.call('XPENDING', KEYS[1], ARGV[1], '-', '+', 1, ARGV[2]) ~= 0 then
+    return redis.error_reply('pending deliveries remain')
+end
+return redis.call('XGROUP', 'DELCONSUMER', KEYS[1], ARGV[1], ARGV[2])
+~~~
+
+返回值是移除的待确认项数，正常应为 0。再用 `XINFO CONSUMERS` 确认指定名称已消失，并复查 `XPENDING`。
+
+稳定运行时，按每秒新增的不同 ID 数和各自保留期估算成功记录与结果键数量，预留流量波动和积压空间。持续监测 `XLEN`、`XPENDING`、`XINFO CONSUMERS` 和结果键的 `PTTL`。死信、历史数据、未排空的任务、共享流和异常退出留下的消费者都要另计，保留期无法限制 Redis 的总内存用量。
 
 ### 为外部消息建立 MySQL 事务回执
 
