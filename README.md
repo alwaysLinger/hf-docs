@@ -56,7 +56,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 ## 运行与部署
 
-上线前，先核对[单服务支持范围](core/support.md)和[构建与部署步骤](services/deployment.md)。用[离线查询](services/deployment.md#区分离线查询和部署预检)确认部署包里有哪些命令和路由，再通过部署预检检查运行环境。
+上线前，先核对[单服务支持范围](core/support.md)和[构建与部署步骤](services/deployment.md)。自行构建 HF 时，还可以[核对竞态检查结果](core/support.md#核对框架源码的竞态检查结果)。用[离线查询](services/deployment.md#区分离线查询和部署预检)确认部署包里有哪些命令和路由，再通过部署预检检查运行环境。
 
 运行中可用[指标、日志与链路追踪](services/observability.md)定位慢请求和失败调用，[核对 HTTP 告警与失败数](services/observability.md#核对-http-告警与失败数)，按[任务追踪升级顺序](services/observability.md#升级和回退任务追踪)切换消费者，或接入 [Sentry](services/sentry.md) 收集异常和 HTTP 事务。
 
