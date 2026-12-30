@@ -184,13 +184,13 @@ func TestStockFailover(t *testing.T) {
 
 PHP Hyperf 3.2.9 的默认 `jsonrpc-http` 传输层把非 200 响应转换成空字符串。上述 503 在 `ServiceClient` 侧表现为 `Hyperf\RpcClient\Exception\RequestException`，消息为 `Invalid response.`，错误码为 0。仅凭这个异常无法判断 HTTP 状态或业务是否执行。用请求 ID 核对提供方的入口记录和业务记录，写请求要先查操作结果或依靠幂等键去重。
 
-`BeginDrain` 不负责注销实例、关闭监听器或等待处理器结束。直接把 `rpc.Server` 当作独立 HTTP 服务运行，或另开 TCP 监听器，都不经过这个应用入口，需另行管理下线。
+`app.BeginDrain()` 不负责注销实例、关闭监听器或等待处理器结束。直接把 `rpc.Server` 当作独立 HTTP 服务运行，或另开 TCP 监听器，都不经过这个应用入口。使用 `multiplex.default` 时请另行执行[多路复用服务摘流](#多路复用服务摘流)。
 
 在 HF 框架源码根目录执行 `go test -race -count=1 -v ./rpc -run '^TestRPCDrain$'`，无需注册中心。测试通过表示已接纳的两次调用中一次完成、另一次收到调用方取消，摘流后的新请求未进入处理器。要验证常驻 PHP 客户端，参见 [Nacos 刷新失败时的旧地址](discovery.md#nacos-刷新失败时的旧地址)。
 
 ## PHP Hyperf 调用 Go 服务
 
-使用 Hyperf 的 `multiplex.default` 客户端时，保留 JSON 打包器和服务名，将节点指向独立的 TCP 监听地址。此协议使用 `path` 和 `data`，与顺序 JSON-RPC 监听器分开部署。用 `go doc github.com/hyperf/hf/rpc.NewMultiplexServer` 确认项目的框架版本提供该入口。
+使用 Hyperf 的 `multiplex.default` 客户端时，保留 JSON 打包器和服务名，将节点指向独立的 TCP 监听地址。此协议使用 `path` 和 `data`，与顺序 JSON-RPC 监听器分开部署。用 `go doc github.com/hyperf/hf/rpc.MultiplexServer.BeginDrain` 确认项目的框架版本支持下例中的摘流操作。
 
 将以下代码保存为 `cmd/echo/main.go` 并运行 `go run ./cmd/echo`。在同机的 PHP 客户端中把 `ExampleService` 的节点设为 `127.0.0.1:19505`，调用 `echo('hello')` 应得到字符串 `hello`。按 Ctrl+C 结束服务。
 
@@ -205,6 +205,7 @@ import (
     "net"
     "os"
     "os/signal"
+    "syscall"
     "time"
 
     "github.com/hyperf/hf/rpc"
@@ -226,7 +227,7 @@ func echo(ctx context.Context, req rpc.MultiplexRequest) (rpc.MultiplexResult, e
 }
 
 func main() {
-    ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+    shutdown, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
     defer stop()
     server, err := rpc.NewMultiplexServer(2 * time.Second)
     if err != nil {
@@ -239,7 +240,22 @@ func main() {
     if err != nil {
         log.Fatal(err)
     }
-    if err := server.ServeTCP(ctx, ln, 64, 8, time.Minute); err != nil && !errors.Is(err, context.Canceled) {
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+    done := make(chan error, 1)
+    go func() { done <- server.ServeTCP(ctx, ln, 64, 8, time.Minute) }()
+    select {
+    case err = <-done:
+    case <-shutdown.Done():
+        select {
+        case <-server.BeginDrain():
+        case <-time.After(3 * time.Second):
+            log.Print("drain deadline reached")
+        }
+        cancel()
+        err = <-done
+    }
+    if err != nil && !errors.Is(err, context.Canceled) {
         log.Fatal(err)
     }
 }
@@ -249,6 +265,22 @@ func main() {
 - PHP 默认解码深度为 512。包括响应外层在内，数组和对象最多嵌套 511 层。处理器返回的 JSON 若超过此限制或含未配对的 UTF-16 转义，服务端默认返回 `-32603`。
 - 示例最多接入 64 条连接，每条连接允许 8 个并发处理器。超额请求默认返回 `-32000`，心跳仍可用。通道 0 只接受 `ping` 并回复 `pong`，其他载荷会关闭连接。各请求沿原通道返回，保持载荷中的 `id`，完成顺序可以不同。Go 调用端可用 `protocol.NewMux`。
 - 单个 JSON 请求或响应上限为 1 MiB，帧长度上限为 2 MiB（含通道号）。示例为每次读写设置 1 分钟期限，处理器预算为 2 秒。断连或停服会取消处理器上下文，停服等待处理器退出。调用下游时务必传递 `ctx`。仅支持 JSON 分支，未提供 PHP 序列化或自动鉴权。
+
+### 多路复用服务摘流
+
+上例收到 Ctrl+C 或 SIGTERM 后，先调用 `server.BeginDrain()` 停止接纳新调用。此操作对该服务器的所有连接单向生效。它不关闭监听器，也不影响其他服务器、HTTP 应用或顺序 JSON-RPC 监听器。
+
+- 已接纳的调用继续执行，仍受原有超时和断连取消约束。
+- 现有连接和新连接上的后续请求先做格式校验。校验通过后，即使并发额度已满，也优先返回 `-32002 Server draining`，不查找路由、不执行处理器。响应沿原通道返回，保留 `id`，默认 `error.data` 和 `context` 均为 `[]`。可用 [`ProtocolErrors`](#业务错误上下文与协议迁移) 的键 `-32002` 自定义错误。
+- 连接保持期间，通道 0 仍可收发心跳。收到 `pong` 只能确认连接可用。
+
+重复调用 `BeginDrain()` 返回同一个只读通道。所有已接纳调用的响应写完或放弃写入后，通道关闭。没有在途调用时立即关闭。它不等待拒绝帧、心跳或对端确认。处理器内可以发起摘流，但不能同步等待自己的响应完成。
+
+上例最多等 3 秒就取消 `ServeTCP` 的上下文，关闭监听器和连接，并等处理器退出。这个期限只限制摘流等待时间。若处理器忽略取消，停机仍可能超时。
+
+PHP Hyperf 3.2.9 的 `multiplex.default` 客户端收到默认摘流响应时会抛出错误码为 `-32002` 的 `RequestException`。传输层的 `retry_count` 默认是 2，仅连接失败或通道关闭可能触发传输重试，协议拒绝不会触发。业务处理器也能返回同一个错误码，不能只凭 `-32002` 推断写入没有执行。结果不明时，先核对写入记录或使用幂等键去重，再决定是否重试。
+
+在 HF 框架源码根目录运行 `go test -race -count=1 -v ./rpc -run '^TestMultiplexDrain$'` 验证摘流。要用真实 PHP 客户端检查请求和响应，参见[在本机验证双向互通](#在本机验证双向互通)。
 
 ### 业务错误上下文与协议迁移
 
@@ -385,7 +417,9 @@ bash archive/m2/verify/php-runtime/setup.sh
 make multiplex-interop
 ~~~
 
-检查使用本机回环地址和临时端口，无需业务数据库。确认 `TestHyperfMultiplexClient`（PHP 调 Go）与 `TestHyperfMultiplexServer`（Go 调 PHP）都通过。两个方向都要在慢请求尚未返回时收到心跳和快请求的响应，再核对各自的通道、请求标识和上下文。仅建立 TCP 连接或收到 `pong` 不能证明路由和业务响应正确。复测可复用同一运行环境，结束后可清理本次创建的临时目录。
+检查使用本机回环地址和临时端口，无需业务数据库。确认 `TestHyperfMultiplexClient`（PHP 调 Go）与 `TestHyperfMultiplexServer`（Go 调 PHP）都通过。两个方向都要在慢请求尚未返回时收到心跳和快请求的响应，再核对各自的通道、请求标识和上下文。
+
+PHP 调 Go 的测试还会在同一条连接上验证摘流。客户端设置 `retry_count=0`，先收到新调用的 `-32002` 和心跳响应，再收到原有慢调用的结果。Go 回显处理器共执行 4 次，摘流后的调用没有进入处理器。仅建立 TCP 连接或收到 `pong` 不能证明路由和业务响应正确。复测可复用同一运行环境，结束后可清理本次创建的临时目录。
 
 ## TCP 与 gRPC
 
