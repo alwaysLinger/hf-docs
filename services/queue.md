@@ -206,13 +206,13 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hyperf/hf/data"
+	"github.com/hyperf/hf/data/transaction"
 	"github.com/hyperf/hf/queue"
 	"github.com/hyperf/hf/queue/outbox"
 )
 
-func recordRefund(ctx context.Context, db *sql.DB, id string, cents int64) data.Outcome {
-	return data.Within(ctx, db, func(tx *data.Scope) error {
+func recordRefund(ctx context.Context, db *sql.DB, id string, cents int64) transaction.Outcome {
+	return transaction.Within(ctx, db, func(tx *transaction.Scope) error {
 		if id == "" || len(id) > 200 || cents <= 0 {
 			return errors.New("invalid refund")
 		}
