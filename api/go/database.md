@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`components/database`](#componentsdatabase) · [`database`](#database) · [`data`](#data) · [`poolguard`](#poolguard)
+[`components/database`](#componentsdatabase) · [`database`](#database) · [`data/transaction`](#datatransaction) · [`data`](#data) · [`poolguard`](#poolguard)
 
 ## components/database
 
@@ -52,7 +52,7 @@ type Options struct
 
 `github.com/hyperf/hf/database` · [源码](https://github.com/hyperf/hf/tree/main/database)
 
-使用 `NewRepository` 建立 MySQL 仓储，使用 `NewRepositoryFor` 显式选定 MySQL、PostgreSQL、SQLite 或 SQL Server。方言决定 SQL 生成方式，应用提供匹配的驱动和连接。每次操作传入 `Executor`，可用连接池、单独连接、SQL 事务或 `*data.Scope`。
+使用 `NewRepository` 建立 MySQL 仓储，使用 `NewRepositoryFor` 显式选定 MySQL、PostgreSQL、SQLite 或 SQL Server。方言决定 SQL 生成方式，应用提供匹配的驱动和连接。每次操作传入 `Executor`，可用连接池、单独连接、SQL 事务或 [`*transaction.Scope`](#datatransaction)。
 
 `Model[T]` 单独声明一个主键。`Columns` 至少包含一个非主键列，`Values` 依次返回这些列的值，`Dest` 先返回主键的扫描目标，再按同样顺序返回其他列的目标。多个 goroutine 共享仓储时，映射函数也要能安全并发执行。`Dialect()` 返回方言，`Source()` 提供只读映射，可用 `PrimaryKey` 和 `HasColumn` 查询主键与可用列。
 
@@ -74,7 +74,7 @@ type Options struct
 | [`CursorPage`](../../data/database.md#双向游标分页) | 读取 1～1000 行，布尔结果表示请求方向上是否还有数据。下一页传末行边界，上一页传首行边界并设 `before=true`。边界行本身不返回。按主键排序只需 `Key`，按其他列排序还须提供非空的 `Value`。查询会自动排除排序值为 NULL 的行。不接受连接或偏移分页。 |
 | [`ChunkByID`](../../data/database.md#按主键分批处理) | 单表按主键升序遍历，每批 1～1000 行，仅接受 `Where` 和 `WhereIn` 筛选。进入回调前已保存下一批边界，可以删除处理过的行，遍历中应保持主键不变。回调返回 `false, nil` 提前停止，报错则中止。 |
 
-`ConfigurePool` 在修改连接池前检查 `MaxOpen >= 1`、`0 <= MaxIdle <= MaxOpen` 和非负的连接寿命、空闲时限。两个时限填零表示禁用相应的过期策略。`New` 借用一个连接池，`Database.Within` 复用 `data.Within` 的事务语义。`NewRouter` 则借用一个写池和可选的多个读池。池的关闭由调用方负责。
+`ConfigurePool` 在修改连接池前检查 `MaxOpen >= 1`、`0 <= MaxIdle <= MaxOpen` 和非负的连接寿命、空闲时限。两个时限填零表示禁用相应的过期策略。`New` 借用一个连接池，`Database.Within` 复用 [`transaction.Within`](#datatransaction) 的事务语义。`NewRouter` 则借用一个写池和可选的多个读池。池的关闭由调用方负责。
 
 每个请求创建一个 `Router.Session()`，在读池间轮换分配，单个会话只供一个 goroutine 使用。`Primary` 取当前事务或写池，`Reader` 通常选定一个读池，无读池时使用写池。通过 `Session.Within` 写入后，提交成功或结果未知时，本会话后续查询都走写池。事务内、回主后及按 GTID 定位的会话，`BypassCache` 返回真。不要跨操作保存执行器。
 
@@ -159,7 +159,7 @@ type Session struct
     func (*Session).BypassCache() bool
     func (*Session).Primary() Executor
     func (*Session).Reader() Executor
-    func (*Session).Within(ctx context.Context, fn func(*data.Scope) error) data.Outcome
+    func (*Session).Within(ctx context.Context, fn func(*data/transaction.Scope) error) data/transaction.Outcome
 ~~~
 
 ### 数据库与迁移
@@ -184,7 +184,7 @@ type Database struct
     func (*Database).MigrationCommand(ctx context.Context, dialect Dialect, history string, plan []Migration, command string, args []string) (string, error)
     func (*Database).Rollback(ctx context.Context, history string, plan []Migration) error
     func (*Database).RollbackFor(ctx context.Context, dialect Dialect, history string, plan []Migration) error
-    func (*Database).Within(ctx context.Context, fn func(*data.Scope) error) data.Outcome
+    func (*Database).Within(ctx context.Context, fn func(*data/transaction.Scope) error) data/transaction.Outcome
 
 type Dialect string
 
@@ -194,13 +194,31 @@ type Migration struct
     field Migration.Version uint64
 ~~~
 
-## data
+## data/transaction
 
-`github.com/hyperf/hf/data` · [源码](https://github.com/hyperf/hf/tree/main/data)
+`github.com/hyperf/hf/data/transaction` · [源码](https://github.com/hyperf/hf/tree/main/data/transaction)
 
-用 `Within(ctx, db, fn)` 执行[显式事务](../../data/database.md#显式事务)。回调收到的 `*Scope` 只供当前 goroutine 在回调内使用。通过它的 `ExecContext`、`QueryContext`、`QueryRowContext` 访问同一事务，及时关闭结果集，检查 `Scan` 和 `Rows.Err()` 的错误。要中止事务，须把错误返回给 `Within`。
+需要事务、保存点和提交后回调时，导入此包。它借用调用方提供的 `*sql.DB`，不注册数据库驱动，也不引入 Redis 客户端。连接池由调用方关闭。
 
-判断订单是否已经入账，先看 `Outcome.State`，再看 `Outcome.Err`。只有开始事务遇到 `driver.ErrBadConn` 时，框架才会额外尝试最多两次，不重放业务回调和提交。
+### 驱动与版本
+
+先在应用模块中检查实际依赖。下面的命令分别查询事务入口、保存点和[旧包的类型别名](#data)。
+
+~~~sh
+go doc github.com/hyperf/hf/data/transaction.Within
+go doc github.com/hyperf/hf/data/transaction.Scope.Nested
+go doc github.com/hyperf/hf/data.Scope
+~~~
+
+若当前固定版本或随附源码还没有 `data/transaction`，继续用 `data.Within`，或先[升级应用依赖](../../quick-start/install.md#升级和回退)。单独升级 CLI 不会替换应用依赖。
+
+应用自行调用 `sql.Open("mysql", dsn)` 时，要确保驱动已注册。若过去靠导入 `database` 或 `orm` 间接注册，升级时显式导入 `_ "github.com/go-sql-driver/mysql"`，或使用[数据库组件](#componentsdatabase)。仅用 SQLite 的程序可只引入对应驱动。用 `go list -deps .` 核对编译依赖，用 `sql.Drivers()` 核对进程实际注册的驱动。
+
+### 事务与结果
+
+用 `Within(ctx, db, fn)` 执行[显式事务](../../data/database.md#显式事务)。回调收到的 `*Scope` 只供当前 goroutine 在回调内使用。通过它的 `ExecContext`、`QueryContext`、`QueryRowContext` 访问同一事务，及时关闭结果集，检查 `Scan` 和 `Rows.Err()` 的错误。要中止事务，须把错误返回给 `Within`。事务回调发生 panic 时会尝试回滚，panic 继续向外传播。请求被取消时不要依赖回调主动结束，仍需将上下文传入数据库操作。
+
+判断订单是否已经入账，先看 `Outcome.State`，再看 `Outcome.Err`。只有 `Conn.BeginTx` 返回 `driver.ErrBadConn` 时，框架才会额外尝试最多两次，不重放业务回调和提交。
 
 | 状态 | 如何处理 |
 | --- | --- |
@@ -213,9 +231,9 @@ type Migration struct
 
 `AfterCommit` 按登记顺序执行，只有最外层明确提交成功才触发。框架先归还连接，再用脱离原请求取消信号的上下文执行回调，共享 3 秒超时。回调应主动检查上下文。某个回调返回错误或 panic 后，其余回调仍会执行，错误汇总在 `Outcome.Err` 中。
 
-包中还保留一组仅供本地订单示例使用的接口。`Open` 只连接回环地址上的专用 MySQL 测试库，`Cache` 连接本地 Redis，使用后调用相应清理函数。`CacheKey` 拼出订单键。`Record.Valid` 检查主键、租户、版本、四位小数金额、按 `Clock` 格式填写的时间、备注及 JSON，`Same` 解码 JSON 后比较记录。`Insert` 先校验再写入，`Read` 找不到记录时返回 `nil, nil`。`Filter.Build` 要求每页 1～100 条且偏移量非负，`List` 按租户读取订单和对应 SKU，返回带 SQL、绑定值及总数的 `Page`。
+遇到 MySQL 死锁时，应保留 `github.com/go-sql-driver/mysql` 返回的 `*mysql.MySQLError`。事务包沿错误链检查该类型的 `Number` 字段是否为 1213，不能仅凭错误文本判断。普通的 1062 重复键错误不会单独使整个事务失效。使用 `github.com/mattn/go-sqlite3` 时，事务包会通过连接的 `AutoCommit()` 检查事务是否已结束。其他驱动不一定提供同样的信号。
 
-### 事务与结果
+保存点建立、回退或释放失败，或检测到整笔事务已失效时，框架立即尝试回滚。此后通过该作用域执行的 SQL 会失败，`QueryRowContext` 的返回值在 `Scan` 时报告 `sql.ErrTxDone`。若回滚本身报错，结果为 `Unknown`。不要忽略延迟到 `Scan` 或遍历结果集时才出现的错误，应从事务回调返回这些错误。
 
 ~~~text
 const Committed State = "committed"
@@ -242,7 +260,31 @@ type Scope struct
 type State string
 ~~~
 
+## data
+
+`github.com/hyperf/hf/data` · [源码](https://github.com/hyperf/hf/tree/main/data)
+
+已有代码仍可使用 `data.Within` 和四个状态常量。`State`、`Outcome`、`Scope`、`Hook` 是 [`data/transaction`](#datatransaction) 的类型别名。旧回调和新接口可互用，不需要转换。字段和方法见[事务与结果](#事务与结果)。依赖反射包路径或 `%T` 输出时，需核对实际声明包的变化。
+
+完整模块中的 `data` 还包含本地订单示例，导入时会注册 MySQL 驱动并引入 Redis 客户端。随附运行时的 `data` 只提供事务兼容入口。若需回退到没有 `data/transaction` 的版本，先把新包的调用改回旧入口。
+
+### 兼容事务接口
+
+~~~text
+const Committed data/transaction.State = "committed"
+const NotStarted data/transaction.State = "not_started"
+const RolledBack data/transaction.State = "rolled_back"
+const Unknown data/transaction.State = "unknown"
+func Within(c context.Context, db *database/sql.DB, fn func(*Scope) error) Outcome
+type Hook = data/transaction.Hook
+type Outcome = data/transaction.Outcome
+type Scope = data/transaction.Scope
+type State = data/transaction.State
+~~~
+
 ### 订单示例接口
+
+完整模块保留一组仅供本地订单示例使用的接口。`Open` 只连接回环地址上的专用 MySQL 测试库，`Cache` 连接本地 Redis，使用后调用相应清理函数。`CacheKey` 拼出订单键。`Record.Valid` 检查主键、租户、版本、四位小数金额、按 `Clock` 格式填写的时间、备注及 JSON，`Same` 解码 JSON 后比较记录。`Insert` 先校验再写入，`Read` 找不到记录时返回 `nil, nil`。`Filter.Build` 要求每页 1～100 条且偏移量非负，`List` 按租户读取订单和对应 SKU，返回带 SQL、绑定值及总数的 `Page`。
 
 ~~~text
 const Clock untyped string = "2006-01-02 15:04:05.000000"
