@@ -146,6 +146,8 @@ type Pool struct
 
 `DoWithBackoff` 可按重试序号改变间隔。传 `nil` 使用固定的 `Backoff`，返回负间隔则停止重试。`ExponentialBackoff` 要求初始间隔大于零且不超过上限。例如初始 100 毫秒、上限 300 毫秒，前三次重试依次等 100、200、300 毫秒。
 
+`DoWithBackoff` 的退避受上下文剩余时间限制。取消通知尚未到达时也会检查截止时间。回调需要自行响应取消，详情见[超时后的处理](../../services/governance.md#判断超时后的调用结果)。
+
 `NewBreaker` 统计连续失败的逻辑调用。`NewWindowBreaker` 统计滑动窗口内的失败，中间的成功不会清空记录。`CountsFailure` 可以独立指定哪些错误计入熔断。冷却期结束只放行一个[半开探测](../../services/governance.md#判断半开探测是否有效)，本地未发出请求时不能据此判定依赖已恢复。
 
 ~~~text
