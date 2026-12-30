@@ -37,6 +37,8 @@ type Factory struct
 | 汇总指标 | 将 `NewSignals(log)` 的 `Observe` 传入记录器，未采样的操作也计数。`nil` 日志器只关闭日志。用 `Prometheus` 暴露指标，`Signals.PrometheusText` 可直接取得文本。 |
 | 记录异常 | 普通 `NewSignals` 的 `Guard` 直接运行回调。启用下列任一上报方式后，`Guard` 记录失败与向外传播的 panic，保留原返回值或 panic 行为。正常取消 `context.Canceled` 不计入异常。`NewReportingSignals` 回调接收精简的 `Fault`。`NewErrorReportingSignals` 还可同步读取原始错误，panic 时该参数为 `nil`。回调需支持并发，输出前须脱敏。 |
 
+排查 HTTP 告警时，分别看操作失败数和异常数。应用的 `metrics` 模板和已启用的 [Sentry 集成](sentry.md#sentry)都会把直接返回的 4xx 计入操作失败。异常计数还取决于是否接入 [`web.ReportFailures`](http.md#响应异常与事件) 以及异常链的映射结果。参见[指标与异常对照](../../services/observability.md)。
+
 首次投递可用 `PublishJob` 包装普通消息并计时，也可用 `Job` 创建带追踪信息的消息。重复投递同一 ID 时，如果存储按字节去重，请保留首次编码的信封。消费者先校验持久化信封，再用 `JobHandler` 恢复业务名和关联信息，将 `GuardJob` 放在内层。任务使用工作进程的上下文，不继承发布请求的超时。参见[任务追踪的升级和回退](../../services/observability.md#升级和回退任务追踪)。
 
 `CPUProfile` 向调用方提供的本地写入器输出进程级 CPU 采样。时长必须大于零且不超过 30 秒，同一时刻只能运行一个采样器。
