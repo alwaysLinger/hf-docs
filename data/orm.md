@@ -183,6 +183,39 @@ func byCategory(ctx context.Context, db database.Executor, ids []uint64) (map[ui
 
 `HasMany` 为没有匹配商品的分类保留空切片。`HasOne` 在同一键有多个结果时返回错误。多对多关系用 `ManyToMany` 先加载中间表，再按目标键加载。`Batch` 每组最多处理 500 个键，结果满页时继续请求下一页。多页必须一致时传入有稳定快照的事务。
 
+## 按分类统计商品
+
+分类列表只需展示商品数量时，用 `orm.WithCount`。只需判断分类里有没有商品时，用 `orm.WithExists`。若页面需要同时展示两项，查询一次数量即可，用 `counts[id] > 0` 得到是否存在。两种查询都按外键分组，不加载商品明细，也不触发 `Retrieved` 事件。
+
+在 `modules/app/category_stats.go` 加入下面两个函数，按需调用。它们接收上文 `productModel()` 创建的模型，统计标题为“茶杯”的可见商品。
+
+~~~go
+package app
+
+import (
+	"context"
+
+	"github.com/hyperf/hf/database"
+	"github.com/hyperf/hf/orm"
+)
+
+func cupCounts[T any](ctx context.Context, db database.Executor, products orm.Model[T, uint64], ids []uint64) (map[uint64]int64, error) {
+	q := database.Query{}.Where("title", "=", "茶杯")
+	return orm.WithCount(ctx, db, products, q, "category_id", ids)
+}
+
+func hasCups[T any](ctx context.Context, db database.Executor, products orm.Model[T, uint64], ids []uint64) (map[uint64]bool, error) {
+	q := database.Query{}.Where("title", "=", "茶杯")
+	return orm.WithExists(ctx, db, products, q, "category_id", ids)
+}
+~~~
+
+在只有编号 42 的示例商品时，传入 `ids := []uint64{7, 8, 7}`。调用 `cupCounts(ctx, db, products, ids)`，检查错误后应读到分类 7 有 1 件、分类 8 有 0 件。改用 `hasCups` 则分别为 `true`、`false`。两种结果都包含分类 8。软删除商品后，分类 7 的数量也为 0。若要计入已删除商品，传入 `products.WithDeleted()`。
+
+- 过滤条件只用 `Where` 和 `WhereIn`，列名须在关联模型中映射。多租户表还要按已认证的租户加上 `q = q.Where("tenant_id", "=", tenantID)`。示例商品表没有租户列。
+- 外键须满足 `orm.RelationKey`，支持字符串、有符号或无符号整数及其命名类型，不含 `uintptr`。数据库与 Go 对键的相等判断和回读值应一致。若数据库忽略大小写，先统一字符串键的存储和输入格式。
+- 空输入不发查询。每种统计先去重，每 500 个不同的键执行一次查询，501 个键执行两次。每条语句连同过滤条件最多绑定 999 个参数，超出时返回错误。多批次需要相同视图时，传入有稳定快照的事务。取消或出错时不返回部分结果。
+
 ## 模型事件与字段转换
 
 `orm.Options.On` 在调用过程中同步执行，签名为 `func(context.Context, orm.Event, *models.Product) error`。写入使用保存点，事件返回错误可撤销该次写入。向外层回调继续返回错误会让整个事务回滚。
