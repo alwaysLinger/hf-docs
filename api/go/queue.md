@@ -164,13 +164,20 @@ type Stats struct
 | --- | --- |
 | `Store.Relay` | 领取到期任务并发布。返回发布成功的条数，可能同时返回其他任务的错误。`Batch` 取 1 至 1000，`MaxSends` 取 1 至 100000，`ReceiptWait` 至少 1 毫秒。发布成功但到期仍无回执时会再次发送。 |
 | `Store.Wrap` | 一个逻辑订阅者处理本库任务。用传入的 `*sql.Tx` 写业务数据，成功返回后由框架连同回执提交。信封不符返回 `ErrMismatch`，旧代次的匹配消息不会再次执行业务。 |
-| `Store.DeadLetter`、`Store.Replay` | 前者持久化终止失败。后者只接受 `dead` 或 `exhausted`，重置计数并递增代次，否则返回 `ErrNotReplayable`。耗尽次数只停止自动发送，迟到的有效消息仍可完成。 |
+| `Store.DeadLetter` | 持久化终止失败。耗尽发送次数只停止自动发送，迟到的有效消息仍可完成。 |
+| `Store.Replay` | 按 ID 重放执行时处于 `dead` 或 `exhausted` 的任务，不核对审批时的代次。找不到符合条件的记录时返回 `ErrNotReplayable`。 |
+| `Store.ReplayAt` | 传入审批时保存的 ID 和 `uint64` 代次。在同一条更新语句中核对 ID、代次和状态。记录不存在、代次不符、已达代次上限或状态不允许重放时返回 `ErrReplayConflict`，不改动记录。 |
+
+两种重放方法成功时都将任务重置为 `pending`，代次加一，发送次数和失败次数归零，中继可立即领取。已完成的任务不能重放。旧代投递和死信不能再改变新代任务。
+
+需要按代次审批时，在应用根目录运行 `GOWORK=off go doc github.com/hyperf/hf/queue/outbox.Store.ReplayAt` 确认依赖提供该方法。审批期间不要删除记录再复用 ID。同代并发调用 `ReplayAt` 最多一次成功。冲突也匹配 `ErrNotReplayable`，先用 `errors.Is(err, outbox.ErrReplayConflict)` 判断并重新核查任务，不能自动改用 `Replay`。数据库或上下文错误须另行处理，回执不明时先查 MySQL 主库。
 
 外部生产者没有本地任务行时，先用 `InboxSchema` 建表，再用 `Store.Inbox` 包装处理器。各副本共用订阅名，按订阅名和消息 ID 去重，各代次共用回执。保留回执直到重投及重放窗口结束。同库事务只能保护本地写入，调用支付接口仍需独立的幂等键。参见[事务 Outbox 示例](../../services/queue.md#用事务-outbox-补发通知)。
 
 ~~~text
 var ErrMismatch error
 var ErrNotReplayable error
+var ErrReplayConflict error
 var InboxSchema string
 var Schema string
 
@@ -192,6 +199,7 @@ type Store struct
     func (Store).Inbox(subscriber string, fn Handler) (queue.Handler, error)
     func (Store).Relay(ctx context.Context, p queue.Publisher, c Config) (int, error)
     func (Store).Replay(ctx context.Context, id string) error
+    func (Store).ReplayAt(ctx context.Context, id string, generation uint64) error
     func (Store).Wrap(fn Handler) queue.Handler
 ~~~
 
