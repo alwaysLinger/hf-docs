@@ -41,7 +41,12 @@ func ShowNodes(_ context.Context, _ []string) (string, error) {
 
 预期三个端口依次为 `19504`、`19505`、`19504`。节点权重为 0 时按 1 处理。同一列表中地址必须唯一。重复提交相同的节点列表会保留轮询进度。
 
-若节点列表尚未刷新，高权重实例可能在重试时再次被选中。可在共享池上调用 `pool.SetPreferDifferentNodeOnRetry(true)`，让[幂等 RPC 重试换址](rpc.md#幂等-rpc-重试换址)。平滑加权轮询和加权随机都按其他可选节点的权重调度，首次选址不变。
+节点列表尚未刷新时，幂等 RPC 重试可能再次选中高权重的故障实例。共享池有两种可选策略，默认都关闭。
+
+- `pool.SetPreferDifferentNodeOnRetry(true)` 让重试优先[避开上一次选中的 URL](rpc.md#幂等-rpc-重试换址)。
+- `pool.SetPreferUntriedNodesOnRetry(true)` 让重试优先[选择本次调用尚未尝试的 URL](rpc.md#重试优先未尝试的节点)。两项都开启时优先用这一项，关闭它后仍保留前一项的设置。
+
+两种策略都在每次重试时读取当前快照。平滑加权轮询和加权随机只在候选节点之间按权重选址。首次尝试、`Next` 和 `Acquire` 不受影响。
 
 ## 在 Consul 注册并调用服务
 
