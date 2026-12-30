@@ -74,6 +74,10 @@ type Pool struct
 
 `Publish(ctx, "job-42", "tea")` 接受 1 至 4096 字节的 UTF-8 值。调用方指定的任务 ID 最长 64 个字符，首字符为英文字母或数字，后续可加点、下划线或连字符。格式不符返回 `ErrInvalid`，同一 ID 改投其他值返回 `ErrConflict`。`Result` 在结果写入前返回 `ErrNotFound`，成功后返回 `tea`。`New` 创建的服务不会自动清除结果键，结果的生命周期和成功任务的 24 小时去重窗口分开管理。
 
+`NewExclusive` 需要 Redis 7 及以上的单组独占票据流。`Retention.Success` 和 `Retention.Result` 分别从成功记录完成、首次写入结果开始计时。零值分别选用 24 和 48 小时，非零值必须是整毫秒，成功记录至少保留 5 秒，结果保留期不得更短。不合规时可用 `errors.Is(err, ErrInvalid)` 识别。历史结果不自动过期。
+
+任一记录仍在时，同值重投不会重新执行，异值冲突。结果过期后查询返回 `ErrNotFound`，两种记录均到期才能复用 ID。切换前核对[权限、前缀和清理步骤](../../services/queue.md#字符串任务的可选保留策略)。
+
 `Schedule(ctx, rule, false)` 按 UTC 等待未来的调度时刻。传 `true` 或调用 `ScheduleOnce` 会先校验规则，然后立即触发当前 UTC 秒，即使这一秒不匹配规则。`ScheduleOnce` 返回 `tick:<Unix 秒>`，可据此查询结果 `scheduled`。参见[创建并处理第一个任务](../../services/queue.md#创建并处理第一个任务)。
 
 ~~~text
@@ -82,6 +86,12 @@ var ErrInvalid error
 var ErrNotFound error
 
 func New(client *github.com/redis/go-redis/v9.Client, prefix string, rec *telemetry.Recorder) (*Tasks, error)
+
+func NewExclusive(client *github.com/redis/go-redis/v9.Client, prefix string, rec *telemetry.Recorder, retention Retention) (*Tasks, error)
+
+type Retention struct
+    field Retention.Result time.Duration
+    field Retention.Success time.Duration
 
 type Tasks struct
     func (*Tasks).Publish(ctx context.Context, id string, value string) error
