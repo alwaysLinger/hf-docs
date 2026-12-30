@@ -21,7 +21,7 @@
 
 更新商品时，`Optional[bool].Get()` 的第二个返回值决定是否写入。省略 `enabled` 时得到 `false, false`，明确提交 `false` 时得到 `false, true`。如果备注还允许清空，可用 `Optional[*string]` 接收显式的 `null`。参见 [PATCH 绑定示例](../../web/request.md#用-patch-区分省略和零值)。
 
-`NewServer` 创建的服务在 `ServeHTTP` 分发前解析输入，解析失败不会触发请求事件。使用 `New` 时，`Inputs` 只能读取查询参数。正常分发依次触发 `Received`、`Handled` 和 `Terminated`，最后一个事件能观察到写回失败。要记录处理器返回的错误及向外传播的 panic，给 `ReportFailures` 传入[已启用异常记录的 `Signals`](telemetry.md#telemetry)，并把它放在追踪中间件内侧。HTTP 4xx 不计入这类异常。另见[路由](../../web/routing.md)、[响应](../../web/response.md)和[中间件](../../web/middleware.md)。
+`NewServer` 创建的服务在 `ServeHTTP` 分发前解析输入，解析失败可交给异常处理器生成响应，但不会进入中间件或触发请求事件。使用 `New` 时，`Inputs` 只能读取查询参数。正常分发依次触发 `Received`、`Handled` 和 `Terminated`，最后一个事件能观察到写回失败。`Handled` 和 `Terminated` 的监听器返回错误时，框架日志保留事件名，省略错误原文。另见[路由](../../web/routing.md)、[响应](../../web/response.md)和[中间件](../../web/middleware.md)。
 
 ### 路由与服务
 
@@ -118,6 +118,10 @@ type Principal struct
 ~~~
 
 ### 响应、异常与事件
+
+把 `ReportFailures(signals)` 放在追踪中间件内侧，传入[已启用异常记录的 `Signals`](telemetry.md#telemetry)。在 `App` 中，无论通过全局中间件、路由中间件还是直接包裹处理器接入，框架都会在异常链生成响应后判断返回的错误。同一请求中重复使用同一份 `Signals` 只报告一次异常。若外层超时可能早于内层处理器启动，请把报告器放到超时中间件外侧。已登记的报告器按收尾时的超时结果记一次，迟到的下游返回不会改写结果。子协程需要自行处理 panic 和资源释放，请勿在作用域关闭后继续使用请求资源。
+
+普通业务错误映射为 4xx 时不告警。异常链将 403 错误映射为 503，或处理器直接返回 5xx 且错误为空时，都会报告异常。处理器返回 `context.DeadlineExceeded` 时，即使响应为 408 仍记为 `timeout`。正常取消不告警，向外传播的 panic 按 `panic` 记录。脱离 `App` 单独调用时没有异常链，只能依据显式 HTTP 错误和处理器返回值判断。升级已有应用时，请先[核对实际依赖版本](README.md#确认应用实际使用的版本)。
 
 ~~~text
 const Handled untyped string = "http.RequestHandled"
