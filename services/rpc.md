@@ -172,7 +172,7 @@ func TestStockFailover(t *testing.T) {
 
 ## RPC 服务摘流
 
-从 Nacos 注销 A 后，注册中心的目录可能已清空，PHP 客户端仍可能持有 A 的旧地址。要让已经到达的请求完成，同时拒绝新请求，请通过 HF 应用的 `app.HTTP` 提供 JSON-RPC，并按[滚动更新和停机预算](deployment.md#滚动更新和停机预算)执行下线。
+从 Nacos 注销 A 后，注册中心的目录可能已清空，PHP 客户端仍可能持有 A 的旧地址。请按[滚动更新和停机预算](deployment.md#滚动更新和停机预算)执行下线。以下说明适用于 HF 应用的 `app.HTTP`。若直接挂载 `*rpc.Server`，请看[独立 HTTP 服务摘流](#独立-http-服务摘流)。
 
 自行管理应用时，在旧实例上调用 `app.BeginDrain()`。此操作单向生效，重复调用安全。摘流期间保持监听，分别观察 HTTP 入口和 RPC 处理器。
 
@@ -187,6 +187,37 @@ PHP Hyperf 3.2.9 的默认 `jsonrpc-http` 传输层把非 200 响应转换成空
 `app.BeginDrain()` 不负责注销实例、关闭监听器或等待处理器结束。直接把 `rpc.Server` 当作独立 HTTP 服务运行，或另开 TCP 监听器，都不经过这个应用入口。TCP 监听器按协议分别执行[顺序 TCP 服务摘流](#顺序-tcp-服务摘流)或[多路复用服务摘流](#多路复用服务摘流)。
 
 在 HF 框架源码根目录执行 `go test -race -count=1 -v ./rpc -run '^TestRPCDrain$'`，无需注册中心。测试通过表示已接纳的两次调用中一次完成、另一次收到调用方取消，摘流后的新请求未进入处理器。要验证常驻 PHP 客户端，参见 [Nacos 刷新失败时的旧地址](discovery.md#nacos-刷新失败时的旧地址)。
+
+### 独立 HTTP 服务摘流
+
+使用 `mux.Handle("/rpc", srv)` 或 `http.Server{Handler: srv}` 直接挂载 `*rpc.Server` 时，调用 `srv.BeginHTTPDrain()`。它只对该实例的 `ServeHTTP` 生效，与 `app.BeginDrain()` 相互独立，不影响直接调用的 `Dispatch`、`Respond`、`RespondHTTP` 或顺序 TCP、多路复用监听器。
+
+- 摘流后的 POST 由 RPC 处理器返回 HTTP 503 和 `Cache-Control: no-store`，处理器不主动读取请求体。非 POST 仍返回 405。为复用 HTTP/1.x 连接，Go 的 `net/http` 可能先读取并丢弃部分请求体，慢上传仍可能推迟客户端收到 503 的时间。
+- 摘流开始时仍在读取的请求不占用在途计数。读完请求体后再次检查准入，已摘流则返回 503。读取失败仍返回 400，超出 1 MiB 仍返回 413。
+- 已接纳的请求继续执行，直到响应的 `Write` 返回或放弃写入。业务错误由 HTTP 200 携带 JSON-RPC `error` 返回。入口拒绝的 HTTP 503 在 PHP Hyperf 3.2.9 的默认 `jsonrpc-http` 客户端表现为 `RequestException`，错误码 0，消息为 `Invalid response.`。不能据此重放写入。
+
+摘流单向生效。重复调用返回同一个只读通道，没有已接纳的请求时立即关闭。通道关闭不代表对端已收包，也不等待拒绝响应、尚未读完的请求或外层中间件。
+
+下例假设 `httpSrv` 是专用于该 RPC 服务的 `*http.Server`。在处理器外调用，最多等 3 秒，再用 5 秒总预算中的剩余时间关闭 HTTP 服务。若共享监听器，`Shutdown` 会同时停止其他路由。
+
+~~~go
+func stopRPC(srv *rpc.Server, httpSrv *http.Server) error {
+    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+    defer cancel()
+    select {
+    case <-srv.BeginHTTPDrain():
+    case <-time.After(3 * time.Second):
+    }
+    if err := httpSrv.Shutdown(ctx); err != nil {
+        return errors.Join(err, httpSrv.Close())
+    }
+    return nil
+}
+~~~
+
+强制关闭连接可能截断响应。处理器须响应请求上下文的取消。释放共用资源前，确认处理器已退出。
+
+在 HF 框架源码根目录执行 `go test -race -count=1 -run '^TestHTTPDrain$' ./rpc`。按[本机联调](#在本机验证双向互通)准备隔离的 `HYPERF_PHP_HOME` 后执行 `make consul-interop`。`TestHyperfConsulClient` 中，A 先返回正常报价和已接纳的业务错误，再拒绝新请求，处理器只执行两次。注销 A 后，同一个 PHP 客户端先观察到空表，再发现 B。
 
 ## PHP Hyperf 调用 Go 服务
 
