@@ -9,7 +9,7 @@
 | 为私有实现[生成公开方法](#为一组方法添加审计)，或需要多次调用下游 | 使用 `aspect` 和 `//hyperf:weave`。运行 `hf generate .` 并提交生成的包装文件 | 继续用原生 Go 命令 |
 | [增强已有函数或方法](#为已有方法添加编译期切面)，按签名改参数、读取注解或修改结果 | 用 `aop` 声明绑定，编译时织入。每层最多调用一次下游 | 用 `hf go test`、`hf go run` 和 `hf build` |
 
-两个示例可以独立运行。已有编译期切面的项目可直接查阅[行为调整](#调整编译期切面的行为)和[生成与排查](#生成预览与排查)。
+两个示例可以独立运行。排查已有项目时，先[检查切面与包装文件](#检查切面与包装文件)，再按需查阅[行为调整](#调整编译期切面的行为)和[生成与排查](#生成预览与排查)。
 
 ## 为一组方法添加审计
 
@@ -77,6 +77,7 @@ func Read(ctx context.Context, args []string, reader *Reader) (string, error) {
 hf generate .
 hf check .
 hf describe aspects
+hf aop check ./modules/catalog
 go run . catalog read 42
 go run . catalog read private
 ~~~
@@ -94,7 +95,7 @@ ReadThrough  结束审计
 
 `catalog read private` 报错 `denied` 并以非零状态退出。这次 `guard` 没有调用 `next`，因此跳过了 `readOne`。两层审计的 `defer` 仍会执行。这里仅用字符串判断演示如何提前返回。
 
-`hf describe aspects` 会列出 `ReadOne`、`ReadThrough` 以及两条规则的声明和源码位置。要确认某个方法实际执行的切面及顺序，请检查生成的 `modules/catalog/zz_hyperf_weave.gen.go`。只需单方法示例时，可用 [`hf make aspect note`](../quick-start/generators.md) 生成一个带输入规范化逻辑的服务。
+`hf describe aspects` 会列出 `ReadOne`、`ReadThrough` 以及两条规则的声明和源码位置。`hf aop check ./modules/catalog` 会核对生成的包装文件，并按方法列出匹配结果。`ReadOne` 先执行 `self.audit` 再执行 `self.guard`，`ReadThrough` 只执行 `self.audit`。只需单方法示例时，可用 [`hf make aspect note`](../quick-start/generators.md) 生成一个带输入规范化逻辑的服务。
 
 ## 选择方法
 
@@ -137,7 +138,7 @@ ReadThrough  结束审计
 
 请使用支持 `hf go` 的 HF 版本。新项目可运行 `hf new --preset minimal demo example.org/demo`，再进入 `demo/`。已有应用直接新建下文的文件即可。
 
-如果沿用上一个示例的应用，之后也要用 `hf go run . catalog read 42` 运行旧命令。两个命令共享应用入口，启动时都会初始化下文受 `aop.Require` 用于防止关键绑定被漏掉。普通 `go build` 可能编译成功，但未织入的程序会在初始化这个包时 panic。没有保护的绑定会被原生 Go 跳过。请同时调整本地、IDE、CI 和发布流程中的命令。
+如果沿用上一个示例的应用，之后也要用 `hf go run . catalog read 42` 运行旧命令。两个命令共享应用入口，启动时都会初始化下面的 `files` 包。该包使用了 `aop.Require`，未织入时会阻止应用启动。
 
 ### 声明目标和切面
 
@@ -268,6 +269,32 @@ hf build .
 ~~~
 
 测试应通过，发布产物也应返回 `file:42`。需要验证防漏保护时，单独执行 `go test -count=1 ./modules/files`，预期出现 `required binding was not woven`。
+
+## 检查切面与包装文件
+
+准备发布时，先用 `hf aop check` 查出哪些方法依赖编译期织入，再按项目要求决定是否启用 `--strict`。命令只读项目文件，不启动应用。它能检查当前源码和生成的包装，无法证明某个二进制文件已织入切面。发布前仍要用实际产物测试正常和拒绝路径。
+
+检查使用本机 Go 工具链，关闭工作区（`GOWORK=off`），不会联网下载依赖。请在应用模块根目录运行，先确保当前模块的依赖可用。省略包名时检查 `./...`，也可以传入一个 Go 包或包模式。检查范围随当前平台和构建标签变化，只包含选中的本地包，不含测试文件和外部依赖。
+
+~~~sh
+hf aop check
+hf aop check --json ./modules/files
+~~~
+
+| JSON 字段 | 如何判断 |
+| --- | --- |
+| `weave` | 按包列出包装文件和状态。`current` 表示内容与当前声明一致。`bindings` 按预期调用顺序列出切面，每条记录的 `file` 和 `line` 指向被包装的私有方法 |
+| `compile_checked` | 为 `false` 时，编译期分析尚未完成。先处理报错再重查，此时切勿把空数组当作没有绑定 |
+| `compile` | 按目标列出编译期切面。`file` 和 `line` 标明绑定位置，`required` 表示这条绑定是否直接由 `aop.Require` 保护 |
+| `diagnostics` | 每项包含级别 `level`、诊断码 `code` 和说明 `message`。警告允许检查通过，有错误时 `ok` 为 `false` 并以非零状态退出 |
+
+上例中，`Reader.Read` 的 `trim` 和 `guard` 共用一个 `Require`，`audit` 则单独绑定。默认检查会为 `audit` 报 `optional_binding` 警告，仍以零状态退出。单独运行 `hf aop check --strict ./modules/files`，同一条提示会升级为错误，命令以非零状态退出。虽然未织入时这个包已经无法初始化，严格模式仍逐条核对绑定。
+
+如果团队要求连审计也必须织入，可用 `aop.Require(...)` 包住整个 `aop.BindWithContext(...)` 表达式，重跑严格检查和 `hf go test ./modules/files`。使用类型化注解时也要保护对应的绑定。注释指令无法直接加 `Require`，可改写成显式绑定。只提供元数据的 `aop.Tag` 不会单独增加切面。
+
+包装文件缺失（`missing`）或与当前声明不符（`stale`）时，两种模式都会失败。核对声明后运行 `hf generate .`。如果移除了最后一个目标，原包装文件仍在（`orphan`），先排除构建标签选错的可能，再按[迁移指南](aop-migration.md#更换目标和切面)核对文件归属和内容。检查命令不会替你删除它。
+
+自建工具若依赖完整 HF 模块，可导入 `github.com/hyperf/hf/weaving`，调用 `weaving.Inspect(dir, files)`。离线应用随附的 `framework/` 不含此工具包。传入 `go list -json` 中的 `Dir` 和 `GoFiles`，保持构建标签一致，依赖解析使用 `readonly` 或 `vendor` 模式。检查成功后，`Inspection.State` 为 `none` 表示该包既无包装声明，也无旧包装文件。`Inspection.Bindings` 给出计划中的切面顺序。编译期绑定请用上面的命令查询。
 
 ## 调整编译期切面的行为
 
@@ -429,7 +456,7 @@ hf aop clean ./modules/files
 
 | 现象 | 检查方法 |
 | --- | --- |
-| `hf describe aspects` 看不到目标 | 该命令列出 `weave` 声明。编译期绑定用 `hf aop explain` 查询 |
+| `hf describe aspects` 看不到目标 | 用 `hf aop check` 同时查看两种来源。`describe aspects` 只列 `weave` 声明，编译期绑定详情用 `hf aop explain` 查询 |
 | 业务结果没有变化或出现 `required binding was not woven` | 核对实际运行的测试和构建命令。使用 `hf go test`、`hf go run`、`hf go build` 或 `hf build` |
 | 改名后无法编译 | 核对 `Match` 模式、切面形参名和 `Arg` 的常量名。守卫和返回 `error` 的 Point 切面要求目标以 `error` 结尾 |
 | 批量绑定出现签名错误 | 检查命中集合，缩小模式或排除不兼容的目标。泛型函数、泛型接收者方法、变参函数、`init` 和直接调用 `recover` 的目标不支持织入 |

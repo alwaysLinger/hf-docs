@@ -251,6 +251,8 @@ func TestPreviewEdit(t *testing.T) {
 
 ## 测试编译期切面
 
+运行 [`hf aop check`](../core/aop.md#检查切面与包装文件) 核对包装状态和编译期绑定。若项目要求所有编译期切面都受 `aop.Require` 保护，可在 CI 中加 `--strict`。
+
 使用 `aop` 或切面指令 `//hyperf:before`、`//hyperf:aspect` 时，本地与 CI 都运行 `hf go test -race -count=1 ./...`。原生 Go 会跳过织入。带 `aop.Require` 的包会在未织入时初始化失败。仅有 `//hyperf:weave` 的项目生成包装后仍可运行原生测试。
 
 通过公开方法分别断言正常结果和守卫拒绝的错误。针对内部调用也应覆盖一次拒绝路径。参见[同一组测试验证迁移前后行为](../core/aop-migration.md)。若项目提交了注释快照，在测试前运行 `hf aop sync --check`，避免自动同步掩盖过期内容。

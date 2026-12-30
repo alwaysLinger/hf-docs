@@ -32,7 +32,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | 在一次调用内传值、并行执行任务 | [调用上下文与并行任务](core/context.md) |
 | 让多个监听器处理同一事件 | [事件与监听器](core/events.md) |
 | 筛选、分组或转换一批数据 | [集合](core/collection.md) |
-| 为多个方法加上相同的检查或日志 | [面向切面编程](core/aop.md) · [编译期 AOP 示例与 API](core/aop-examples.md) · [迁移旧切面](core/aop-migration.md) |
+| 为多个方法加上相同的检查或日志 | [面向切面编程](core/aop.md) · [检查切面与包装文件](core/aop.md#检查切面与包装文件) · [编译期 AOP 示例与 API](core/aop-examples.md) · [迁移旧切面](core/aop-migration.md) |
 
 ## 数据访问
 

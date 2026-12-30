@@ -1033,6 +1033,8 @@ hf doctor .
 
 这两条命令先检查装配清单。若项目使用了 `aop` 或 `//hyperf:before`、`//hyperf:aspect`，还会对所有绑定做静态校验，无需生成二进制文件或修改项目源码。启用 AOP 且校验通过时，`hf doctor .` 输出 `aop OK`。
 
+要同时核对生成包装和编译期绑定，可运行 [`hf aop check [--strict] [--json] [PACKAGE]`](aop.md#检查切面与包装文件)。默认只对未使用 `aop.Require` 的绑定发出警告，`--strict` 会将这些警告升级为错误。两种模式都拒绝无效绑定以及缺失、过期或失去目标的包装文件。
+
 ### 11.4 `hf aop explain|usages|preview`（静态查询与代码预览）
 
 三条查询命令沿用实际编译时的绑定计划和代码生成器，不修改项目源码。

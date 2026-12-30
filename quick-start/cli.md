@@ -26,7 +26,8 @@
 | [从源码运行](#从源码运行应用) | `hf run COMMAND [ARG...]`、`hf serve [地址]` |
 | [保存后自动重启](#开发时自动重启) | `hf dev`、`hf dev --with 'jobs run'` |
 | [生成切面和同步快照](#编译期切面的文件操作) | `hf aop gen`、`hf aop sync`、`hf aop clean` |
-| [检查编译期切面](../core/aop-examples.md) | `hf aop explain`、`hf aop usages`、`hf aop preview` |
+| [检查生成包装和编译期绑定](../core/aop.md#检查切面与包装文件) | `hf aop check [--strict] [--json] [PACKAGE]` |
+| [查看编译期切面详情](../core/aop-examples.md) | `hf aop explain`、`hf aop usages`、`hf aop preview` |
 | 运行、测试或构建使用 `aop`、`//hyperf:before` 或 `//hyperf:aspect` 的应用 | `hf go run`、`hf go test`、`hf go build` |
 | [构建或替换旧产物](#覆盖构建) | `hf build [--force] [--json] [DIR]` |
 | [查部署包的版本和路由](#部署环境的只读查询) | `./dist/app version [--json]`、`./dist/app --version [--json]`、`./dist/app describe routes --json` |
@@ -224,7 +225,9 @@ hf describe aspects --json
 | --- | --- |
 | `routes` | 按路径和方法排序，附处理函数与相对源码位置。`--method` 忽略大小写，`--path /users` 匹配 `/users` 和 `/users/{id}`，不匹配 `/users2` |
 | `listeners` | 按事件类型展开，优先级从高到低排列，同优先级保留注册顺序 |
-| `aspects` | 只列出 weave 目标和规则，按声明顺序排列。实际方法的调用顺序要核对生成的包装代码 |
+| `aspects` | 只列出 weave 目标和规则，按声明顺序排列。用 `hf aop check` 查看每个公开方法匹配到的切面及顺序 |
+
+即使 `hf describe aspects --json` 返回空数组，项目也可能有编译期切面。用 `hf aop check --json` 同时查看两种来源。`packages` 是检查的包数，`weave` 和 `compile` 分别列出包装文件和编译期绑定，`diagnostics` 列出诊断信息。CI 需要每条编译期绑定都使用 `aop.Require` 时，加 `--strict` 并检查退出状态。
 
 编译期切面用 `hf aop explain [PACKAGE] TARGET` 查顺序，`hf aop usages [PACKAGE] NAME` 反查切面或注解，`hf aop preview [PACKAGE] TARGET` 预览入口。三者默认扫描 `./...`。
 

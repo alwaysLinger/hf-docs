@@ -95,7 +95,7 @@ func Read(ctx context.Context, args []string, reader *Reader) (string, error) {
 
 如果原切面依赖实例状态，可在 `Point` 切面中通过 `aop.Receiver[*Reader](p)` 读取接收者，并检查第二个返回值。
 
-本例迁移了包内全部 `weave` 目标。确认 `modules/catalog/zz_hyperf_weave.gen.go` 只含旧包装后，先把它移出项目。若保留这份文件，生成器会报告 `no //hyperf:weave targets`。
+本例迁移了包内全部 `weave` 目标。此时运行 `hf aop check ./modules/catalog` 会报告 `orphan`，因为旧的 `modules/catalog/zz_hyperf_weave.gen.go` 还在。先核对文件头和版本差异，确认它只含旧包装后再移出项目，保留一份可回退的副本。若保留原文件，生成器会报告 `no //hyperf:weave targets`。
 
 如果只迁移部分方法，保留其他目标和对应规则，调整匹配范围后重新生成包装。同一公开方法只能保留一套入口。
 
@@ -104,6 +104,7 @@ func Read(ctx context.Context, args []string, reader *Reader) (string, error) {
 ~~~sh
 hf generate .
 hf check .
+hf aop check ./modules/catalog
 hf aop explain ./modules/catalog Reader.ReadOne
 hf go test -race -count=1 ./modules/catalog
 hf go run . catalog read 42
@@ -111,7 +112,7 @@ hf build .
 ./dist/app catalog read 42
 ~~~
 
-先看 `explain` 是否依次列出 `audit` 和 `guard`。开发命令与发布产物都应输出 `item:42`，日志顺序与迁移前一致。再运行 `./dist/app catalog read private` 验证拒绝路径。命令应输出 `denied` 并以非零状态退出，两层审计日志仍然可见。
+`hf aop check` 应列出编译期绑定。`guard` 受 `Require` 保护，两个目标上的 `audit` 都是可选的，因此[严格检查](aop.md#检查切面与包装文件)会失败。再看 `explain` 是否依次列出 `audit` 和 `guard`。开发命令与发布产物都应输出 `item:42`，日志顺序与迁移前一致。再运行 `./dist/app catalog read private` 验证拒绝路径。命令应输出 `denied` 并以非零状态退出，两层审计日志仍然可见。
 
 将 CI 的测试入口改为 `hf go test ./...`。也可以单独执行 `go test -count=1 ./modules/catalog` 检查防漏保护。由于守卫的绑定使用了 `aop.Require`，预期会在包初始化时看到 `required binding was not woven`。没有这层保护，原生 Go 会跳过绑定。
 
