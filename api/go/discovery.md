@@ -21,13 +21,30 @@
 
 `Pool.Watch` 遇到刷新错误就返回。要自动恢复，使用对应客户端的 `Watch`，每个池只挂一个监听器。`Consul.Watch` 使用阻塞查询，客户端超时必须大于 `wait + wait/16`。`Nacos.Watch` 的轮询间隔至少 1 毫秒，连续失败时按 1、2、4、8 倍间隔退避。错误回调同步执行，需尽快返回。
 
-监听器就绪后才注册。直接调用 `Register`、`Deregister` 时自行安排生命周期和 Nacos 的 `Heartbeat`。用 `RegisterScoped` 可托管单个实例，`Serve` 则阻塞到取消或心跳失败。`RegisterGroup` 按顺序注册，失败时逆序撤回已成功的实例。各实例使用独占的注册键。`Registration.Done` 在清理结束后关闭，调用 `Close` 等待并读取结果，再复用实例 ID。参见[服务注册与下线](../../services/discovery.md#注册中心配置与下线)。
-
 ### 注册、注销与解析
 
+监听器就绪后才注册。直接调用 `Register`、`Deregister` 时自行安排生命周期和 Nacos 的 `Heartbeat`。托管单个实例用包级 `RegisterScoped`，需要阻塞到取消或心跳失败时用 `Serve`。托管多个实例用包级 `RegisterGroup`，按传入顺序注册。注册失败时，这两个托管函数都返回 `nil` 和错误，回滚失败的原因也会保留。
+
+| 策略 | 默认使用该策略的包级入口 | 注册回执丢失时 |
+| --- | --- | --- |
+| `AcknowledgedOnly` | `RegisterScoped`、`Serve`，以及传入包装器或自定义注册中心的 `RegisterGroup` | 无需读取目录。仅撤回收到成功回执的实例，另行核查未确认的写入。 |
+| `VerifyOwnership` | 直接传入 `*Consul` 或 `*Nacos` 的 `RegisterGroup`，即使只有一个实例 | 逐个检查键是否已占用再写入。回滚时也核查未收到回执的写入，只有标记仍匹配才注销。 |
+
+显式选择策略前，在应用根目录运行 `GOWORK=off go doc github.com/hyperf/hf/discovery.RegistrationPolicy` 确认依赖提供该类型。两种策略都提供 `RegisterScoped` 和 `RegisterGroup` 方法，例如 `VerifyOwnership.RegisterScoped(ctx, r, v)`。未定义的策略值返回 `ErrInvalid`。策略方法和包级 `RegisterGroup` 会拒绝空组、无效实例或重复 ID，返回 `ErrInvalid`。包级 `RegisterScoped` 仍由注册中心校验实例。
+
+`VerifyOwnership` 要求实现 `OwnershipRegistry`，否则返回 `ErrInvalid`。注册和心跳重注册时保存 `RegistrationMarker(ctx)`，普通注册得到空串。包装器要透传上下文。`RegistrationOwner` 按注册键返回标记和存在状态，确认键不存在时返回 `found=false`。禁用和不健康实例也算占用，目录不完整须报错。查询和注销分两步执行，从注册前到清理及重试结束都要独占注册键。
+
+支持心跳的实例每 5 秒续约。父上下文取消、心跳失败或调用 `Close` 都会触发整组逆序注销，清理使用独立的 3 秒超时。`Done` 在清理结束后关闭。并发调用 `Close` 会等待并返回相同结果，单纯取消视为正常退出，伴随的心跳和注销错误仍会返回。`Serve` 还会返回父上下文的错误。
+
+核验归属时如有实例未能清理，用 `errors.As` 从注册或 `Close` 返回的错误中提取 `*RegistrationCleanupError`。恢复权限后串行调用 `Retry(ctx)`，只对未解决项重查原标记，受传入上下文和 3 秒超时限制。仍失败时保留新错误并核查目录。参见[服务注册与下线](../../services/discovery.md#注册中心配置与下线)。
+
 ~~~text
+const AcknowledgedOnly RegistrationPolicy = 0
+const VerifyOwnership RegistrationPolicy = 1
+
 func RegisterGroup(ctx context.Context, r Registry, instances []Instance) (*Registration, error)
 func RegisterScoped(ctx context.Context, r Registry, v Instance) (*Registration, error)
+func RegistrationMarker(ctx context.Context) string
 func Serve(ctx context.Context, r Registry, v Instance) (err error)
 
 type Instance struct
@@ -39,9 +56,20 @@ type Node struct
     field Node.URL string
     field Node.Weight int
 
+type OwnershipRegistry interface{RegistrationOwner(context.Context, Instance) (marker string, found bool, err error); Registry}
+
 type Registration struct
     func (*Registration).Close() error
     func (*Registration).Done() <-chan struct{}
+
+type RegistrationCleanupError struct
+    func (*RegistrationCleanupError).Error() string
+    func (*RegistrationCleanupError).Retry(ctx context.Context) error
+    func (*RegistrationCleanupError).Unwrap() error
+
+type RegistrationPolicy uint8
+    func (RegistrationPolicy).RegisterGroup(ctx context.Context, r Registry, instances []Instance) (*Registration, error)
+    func (RegistrationPolicy).RegisterScoped(ctx context.Context, r Registry, v Instance) (*Registration, error)
 
 type Registry interface{Deregister(context.Context, Instance) error; Register(context.Context, Instance) error; Resolver}
 
@@ -60,6 +88,7 @@ type Consul struct
     func (*Consul).GetKV(ctx context.Context, key string) ([]byte, error)
     func (*Consul).PutKV(ctx context.Context, key string, value []byte) error
     func (*Consul).Register(ctx context.Context, v Instance) error
+    func (*Consul).RegistrationOwner(ctx context.Context, v Instance) (string, bool, error)
     func (*Consul).Resolve(ctx context.Context, name string) ([]Node, error)
     func (*Consul).Watch(ctx context.Context, service string, pool *Pool, wait time.Duration, onError func(error)) error
 
@@ -67,6 +96,7 @@ type Nacos struct
     func (*Nacos).Deregister(ctx context.Context, v Instance) error
     func (*Nacos).Heartbeat(ctx context.Context, v Instance) error
     func (*Nacos).Register(ctx context.Context, v Instance) error
+    func (*Nacos).RegistrationOwner(ctx context.Context, v Instance) (string, bool, error)
     func (*Nacos).Resolve(ctx context.Context, name string) ([]Node, error)
     func (*Nacos).Watch(ctx context.Context, service string, pool *Pool, interval time.Duration, onError func(error)) error
 ~~~
