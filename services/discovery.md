@@ -41,6 +41,8 @@ func ShowNodes(_ context.Context, _ []string) (string, error) {
 
 预期三个端口依次为 `19504`、`19505`、`19504`。节点权重为 0 时按 1 处理。同一列表中地址必须唯一。重复提交相同的节点列表会保留轮询进度。
 
+若节点列表尚未刷新，高权重实例可能在重试时再次被选中。可在共享池上调用 `pool.SetPreferDifferentNodeOnRetry(true)`，让[幂等 RPC 重试换址](rpc.md#幂等-rpc-重试换址)。平滑加权轮询和加权随机都按其他可选节点的权重调度，首次选址不变。
+
 ## 在 Consul 注册并调用服务
 
 以下示例沿用 [RPC 教程](rpc.md) 创建的 `api` 项目，依赖 `hf make rpc billing` 生成的 `modules/rpc_billing`。准备一套在本机 `127.0.0.1:8500` 运行的独立开发用 Consul。为了能分别观察上线和下线，示例将注册做成独立命令。正式部署时，应把注册句柄交给提供服务的进程管理。
