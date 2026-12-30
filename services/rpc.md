@@ -170,6 +170,24 @@ func TestStockFailover(t *testing.T) {
 
 客户端对标记为幂等的操作，可在策略允许时重试部分传输错误及 HTTP 502、503、504。业务错误和契约不匹配应直接处理。调用方取消不会撤销下游已提交的操作。
 
+## RPC 服务摘流
+
+从 Nacos 注销 A 后，注册中心的目录可能已清空，PHP 客户端仍可能持有 A 的旧地址。要让已经到达的请求完成，同时拒绝新请求，请通过 HF 应用的 `app.HTTP` 提供 JSON-RPC，并按[滚动更新和停机预算](deployment.md#滚动更新和停机预算)执行下线。
+
+自行管理应用时，在旧实例上调用 `app.BeginDrain()`。此操作单向生效，重复调用安全。摘流期间保持监听，分别观察 HTTP 入口和 RPC 处理器。
+
+| 请求 | HTTP 入口 | 业务处理器 |
+| --- | --- | --- |
+| 开始摘流前已经进入的报价请求 | 仍可正常返回 200 | 继续执行，仍受原有取消信号和超时限制 |
+| 开始摘流后发到 A 的新报价请求 | 返回 503 和 `Cache-Control: no-store` | 不执行 |
+| 已注册的就绪和存活探针 | `GET /readyz` 返回 503，`GET /healthz` 仍可响应 | 不执行报价业务 |
+
+PHP Hyperf 3.2.9 的默认 `jsonrpc-http` 传输层把非 200 响应转换成空字符串。上述 503 在 `ServiceClient` 侧表现为 `Hyperf\RpcClient\Exception\RequestException`，消息为 `Invalid response.`，错误码为 0。仅凭这个异常无法判断 HTTP 状态或业务是否执行。用请求 ID 核对提供方的入口记录和业务记录，写请求要先查操作结果或依靠幂等键去重。
+
+`BeginDrain` 不负责注销实例、关闭监听器或等待处理器结束。直接把 `rpc.Server` 当作独立 HTTP 服务运行，或另开 TCP 监听器，都不经过这个应用入口，需另行管理下线。
+
+在 HF 框架源码根目录执行 `go test -race -count=1 -v ./rpc -run '^TestRPCDrain$'`，无需注册中心。测试通过表示已接纳的两次调用中一次完成、另一次收到调用方取消，摘流后的新请求未进入处理器。要验证常驻 PHP 客户端，参见 [Nacos 刷新失败时的旧地址](discovery.md#nacos-刷新失败时的旧地址)。
+
 ## PHP Hyperf 调用 Go 服务
 
 使用 Hyperf 的 `multiplex.default` 客户端时，保留 JSON 打包器和服务名，将节点指向独立的 TCP 监听地址。此协议使用 `path` 和 `data`，与顺序 JSON-RPC 监听器分开部署。用 `go doc github.com/hyperf/hf/rpc.NewMultiplexServer` 确认项目的框架版本提供该入口。
