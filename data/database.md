@@ -171,7 +171,7 @@ func insertProduct(ctx context.Context, db *sql.DB, p models.Product) data.Outco
 | `data.Committed` | 写入已提交。若 `Err` 非空，检查提交后回调，只补偿失败的后续工作 |
 | `data.Unknown` | 提交或回滚结果无法确认，先按业务唯一键核实状态，避免重复写入 |
 
-把缓存失效等操作注册到 `tx.AfterCommit`。多个回调按登记顺序运行，共用 3 秒上下文预算，单项失败后仍执行后续项。对必须可靠投递的任务，在同一事务内持久化待处理记录，不能只依赖进程内回调。
+把缓存失效等操作注册到 `tx.AfterCommit`。多个回调按登记顺序运行，共用 3 秒上下文预算，单项失败后仍执行后续项。进程退出后还需要补发的任务，可在同一 MySQL 事务内持久化待发消息，见[用事务 Outbox 补发通知](../services/queue.md#用事务-outbox-补发通知)。
 
 ## 带条件的局部更新
 

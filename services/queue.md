@@ -129,6 +129,87 @@ go run . jobs status report-01
 
 修复故障后，可通过 Go 接口错开死信恢复时间。读取死信记录后调用 `q.ReplayAfter(ctx, id, record.Message.Generation, 5*time.Minute)`，检查返回错误。延迟须为非负整毫秒。成功后旧票据失效，尝试次数归零，新一代任务按 Redis 时间延迟五分钟。若返回 `reliable.ErrConflict`，应重新查询记录。现有 `ReplayAt` 和命令行重放仍立即调度。
 
+## 用事务 Outbox 补发通知
+
+退款已经入账，进程却在发通知前退出。要在重启后补发，把退款和待发消息写进同一个 MySQL 事务，再由独立进程读取并发布。可容忍进程退出时漏掉的工作仍可使用 `tx.AfterCommit`。同一条通知只选一条发送路径。
+
+### 准备应用和表
+
+- 使用支持此能力的 CLI，在空目录运行 `hf new --preset minimal --with database,queue refunds example.org/refunds`。准备 MySQL 8 和 Redis 6.2 以上版本的隔离实例。只负责写入待发消息的应用可单选 `database`，无需 Redis。
+- 随附运行时在选择 `database`、`orm`、`cache` 或 `service` 预设时包含 `framework/queue/outbox` 和两份 SQL。空的 `minimal`、单选 `queue` 和默认 `orders` 不含此包。旧项目先备份，在副本中按所需组件生成对照应用，核对差异后整体更新运行时和模块文件，重新生成、检查和测试。仅升级 CLI 不会改动已有应用。
+- 完整模块项目按[升级和回退](../quick-start/install.md#升级和回退)核对固定版本和 `replace`。在应用根目录执行 `GOWORK=off go doc github.com/hyperf/hf/queue/outbox.Store.Relay` 确认当前依赖提供所需 API。
+- 在部署前将目标版本的 `outbox.Schema`（`schema.sql`）作为一项新的[数据库迁移](../data/migrations.md)固定下来，显式在业务库建立 InnoDB 表 `hf_jobs`。核对既有表的字段和索引，建表语句不会修补旧结构。启动应用不会自动建表或运行中继。下例无需 `inbox.sql`。
+
+示例使用两张业务表。只在空的示例库中创建，正式项目将它们纳入迁移。
+
+~~~sql
+CREATE TABLE refunds (id VARBINARY(200) PRIMARY KEY, cents BIGINT NOT NULL) ENGINE=InnoDB;
+CREATE TABLE notices (job_id VARBINARY(255) PRIMARY KEY) ENGINE=InnoDB;
+~~~
+
+### 写入和消费
+
+在 `modules/app/outbox.go` 中加入以下函数。退款编号由应用生成，全局唯一，同一笔退款重试时保持不变。示例只在本库写一条通知记录。
+
+~~~go
+package app
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+
+	"github.com/hyperf/hf/data"
+	"github.com/hyperf/hf/queue"
+	"github.com/hyperf/hf/queue/outbox"
+)
+
+func recordRefund(ctx context.Context, db *sql.DB, id string, cents int64) data.Outcome {
+	return data.Within(ctx, db, func(tx *data.Scope) error {
+		if id == "" || len(id) > 200 || cents <= 0 {
+			return errors.New("invalid refund")
+		}
+		msg, err := queue.NewMessage("refund-"+id, "refund.completed", id)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO refunds(id,cents) VALUES(?,?)", id, cents); err != nil {
+			return err
+		}
+		return outbox.Enqueue(ctx, tx, msg)
+	})
+}
+
+func relayRefunds(ctx context.Context, db *sql.DB, p queue.Publisher) (int, error) {
+	return (outbox.Store{DB: db}).Relay(ctx, p, outbox.Config{
+		Batch: 50, MaxSends: 5, ReceiptWait: 30 * time.Second,
+	})
+}
+
+func refundHandler(db *sql.DB) queue.Handler {
+	return (outbox.Store{DB: db}).Wrap(func(ctx context.Context, tx *sql.Tx, m queue.Message) error {
+		if m.Name != "refund.completed" {
+			return errors.New("unexpected task")
+		}
+		_, err := tx.ExecContext(ctx, "INSERT INTO notices(job_id) VALUES(?)", m.ID)
+		return err
+	})
+}
+~~~
+
+在应用根目录执行 `hf generate .`、`hf check .` 和 `go test -mod=readonly ./...`。要验证补发行为，三个进程连接同一个 MySQL 主库，让本例独占 `hf_jobs`，只使用一个逻辑订阅者。
+
+1. 先只运行写入端，调用 `recordRefund(ctx, db, "42", 500)` 并检查[事务结果](../data/database.md)。提交后退出，`hf_jobs` 中的 `refund-42` 应为 `pending`，`notices` 为空。若回滚，两项写入都撤销。重复写入会遇到唯一键冲突，提交结果不明或请求重试时，先按原编号核实退款金额和待发消息。
+2. 另起中继进程，定期调用 `relayRefunds`。用 `redisstream.New` 创建专用流的发布器和消费者，配置相同的流名和消费组。每次调用只扫描一批到期记录，返回成功发布数和错误。记录错误并退避重试。中继领取后退出、发布失败或发布结果不明，未收到本库回执的消息在 30 秒后可再次领取。
+3. 消费进程调用 `driver.Consume(ctx, refundHandler(db))`。处理函数只在收到的事务中写入，返回错误则回滚。成功时通知与 `hf_jobs` 的 `done` 状态一起提交。即使 Redis 确认丢失，重复投递也只应有一条通知。取消上下文后等待消费退出，再关闭驱动及其借用的客户端。
+
+### 处理异常和重放
+
+- 相同 ID 的消息内容与原记录不符时，`Wrap` 返回 `outbox.ErrMismatch`。应隔离并核查来源。业务主键与消息 ID 需要覆盖整个重试和人工重放周期。
+- 到达发送上限后，下次到期检查将任务标成 `exhausted`，同代迟到的有效投递仍可完成。核实业务结果、修复问题后，只有 `dead` 或 `exhausted` 能通过 `store.Replay(ctx, id)` 重放。重放递增代次并重置发送计数，旧代投递不能再更改新代任务。此处的状态在 MySQL，`jobs replay` 管理的是另一套 Redis 任务。
+- 回退应用前先停止写入并核对未完成的任务，保留待发记录和消费回执。邮件、支付和跨库写入仍需各自的幂等键与结果核对。多个逻辑订阅者可各自使用[外部消息回执](#为外部消息建立-mysql-事务回执)。
+
 ## 幂等与停机
 
 `jobs dispatch` 接受单条不超过 64 KiB 的消息，可附一个换行。首次提交省略 `generation`。同一前缀中的 ID 跨任务名共享。使用相同 ID 和相同编码内容重复提交可复用已有记录，更改内容可能触发冲突。默认成功记录保留 24 小时，死信保留到重放。请为 Redis 配置合适的持久化和容量策略，避免驱逐未完成任务。
@@ -139,7 +220,7 @@ go run . jobs status report-01
 
 ### 为外部消息建立 MySQL 事务回执
 
-使用主模块的 `queue/outbox` 包，先通过迁移在业务库执行 `outbox.InboxSchema` 建立 InnoDB 表 `hf_inbox`。不要求生产者写入 `hf_jobs`。给每个逻辑订阅者一个稳定名称，所有副本共用。调用 `(outbox.Store{DB: db}).Inbox("billing", apply)`，检查错误后把得到的处理函数交给消费者。
+使用[支持事务 Outbox 的运行时](#用事务-outbox-补发通知)中的 `queue/outbox` 包，先通过迁移在业务库执行 `outbox.InboxSchema` 建立 InnoDB 表 `hf_inbox`。不要求生产者写入 `hf_jobs`。给每个逻辑订阅者一个稳定名称，所有副本共用。调用 `(outbox.Store{DB: db}).Inbox("billing", apply)`，检查错误后把得到的处理函数交给消费者。
 
 `apply` 的签名是 `func(context.Context, *sql.Tx, queue.Message) error`。只在传入的事务里执行本地 SQL，不自行提交、回滚或执行会隐式提交的 DDL。函数返回错误会回滚业务写入和回执。返回成功时两者一起提交，随后驱动才能确认消息。
 
