@@ -217,7 +217,7 @@ func stopRPC(srv *rpc.Server, httpSrv *http.Server) error {
 
 强制关闭连接可能截断响应。处理器须响应请求上下文的取消。释放共用资源前，确认处理器已退出。
 
-在 HF 框架源码根目录执行 `go test -race -count=1 -run '^TestHTTPDrain$' ./rpc`。按[本机联调](#在本机验证双向互通)准备隔离的 `HYPERF_PHP_HOME` 后执行 `make consul-interop`。`TestHyperfConsulClient` 中，A 先返回正常报价和已接纳的业务错误，再拒绝新请求，处理器只执行两次。注销 A 后，同一个 PHP 客户端先观察到空表，再发现 B。
+在 HF 框架源码根目录执行 `go test -race -count=1 -run '^TestHTTPDrain$' ./rpc`。按[本机联调](#在本机验证双向互通)准备隔离的 `HYPERF_PHP_HOME` 后执行 `make consul-interop`。`TestHyperfConsulClient` 中，A 先返回正常报价和已接纳的业务错误，再拒绝新请求，处理器只执行两次。A 仍在监听且尚未注销时，[Consul HTTP 就绪检查](discovery.md#consul-http-就绪检查)收到 503，Go 和同一个 PHP 客户端都观察到空表。随后注销 A，注册使用默认 TCP 检查的 B，PHP 客户端自动发现 B。
 
 ## PHP Hyperf 调用 Go 服务
 

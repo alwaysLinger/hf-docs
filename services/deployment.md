@@ -110,6 +110,8 @@ docker run --rm --stop-timeout 40 \
 
 自行管理应用时，在旧实例上调用 `app.BeginDrain()`，让存活探针在摘流期间继续工作。对 [HTTP JSON-RPC 服务](rpc.md#rpc-服务摘流)，应分别核对入口拒绝数和业务实际执行数。回退时启动新的健康实例并重新注册，已摘流的实例不能恢复接单。若需直接请求关闭，可从同步回调调用 `app.RequestShutdown()`，它会同时拒绝新探针和命令。外部管理程序可用 `app.Shutdown(ctx)` 限制本次等待时间，超时后清理继续。详见[应用生命周期](../core/lifecycle.md)。
 
-直接挂载 `*rpc.Server` 时，按[独立 HTTP 服务摘流](rpc.md#独立-http-服务摘流)调用 `srv.BeginHTTPDrain()`。完成信号只覆盖已接纳请求的写回，仍需由监听器所有者限时调用 `http.Server.Shutdown`。
+启用 [Consul HTTP 就绪检查](discovery.md#consul-http-就绪检查)时，选用 `/readyz`。调用 `app.BeginDrain()` 后，该探针返回 503，存活探针 `/healthz` 仍可用。把检查间隔和客户端刷新时间计入停机预算，确认旧实例已从健康列表中移除。
+
+直接挂载 `*rpc.Server` 时，按[独立 HTTP 服务摘流](rpc.md#独立-http-服务摘流)调用 `srv.BeginHTTPDrain()`。若使用上述检查，需自行提供就绪路由并在摘流时让它返回 503。完成信号只覆盖已接纳请求的写回，仍需由监听器所有者限时调用 `http.Server.Shutdown`。
 
 同一进程另开的 TCP 监听器需分别摘流。对[顺序 JSON-RPC](rpc.md#顺序-tcp-服务摘流) 调用 `rpc.Server` 的 `BeginTCPDrain()`，对 [`multiplex.default`](rpc.md#多路复用服务摘流) 调用 `rpc.MultiplexServer` 的 `BeginDrain()`。先通知所有实例停止接纳新调用，再在同一停机预算内等待各自的完成信号。响应写完或预算耗尽后，取消各自的 `ServeTCP` 上下文，等所有监听器退出后再释放共用的数据库等资源。直接用进程信号取消 `ServeTCP` 可能截断在途响应。
