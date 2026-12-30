@@ -92,6 +92,46 @@ if err == nil && more {
 
 页大小为 1 至 1000。排序值相同时按主键升序排列，反向查询返回的行仍按原顺序排列。仅按主键排序时只填 Key。排序列为 NULL 的行会排除。请保留相同的过滤条件、排序和权限范围，不与 Join 或 Page 叠加。翻页期间若排序值被修改，仍可能漏读或重复，需要一致快照时使用合适的事务隔离级别。
 
+## 按主键分批处理
+
+导出商品或清理已处理的记录时，可以用 `ChunkByID` 按单列主键升序遍历。它复用 `CursorPage`，每批只读取比上次末行主键更大的记录。先运行 `go doc github.com/hyperf/hf/database.Repository.ChunkByID` 确认当前运行时支持该方法。
+
+将下面的函数保存为 `modules/app/export.go`。使用上面的商品仓储调用 `exportProducts(ctx, db, repo, dst)`，把分类 7 中未软删除的商品逐行写入 `io.Writer`。示例会编码整个商品结构体，导出前请核对允许输出的字段。
+
+~~~go
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+
+	"github.com/hyperf/hf/database"
+)
+
+func exportProducts[T any](ctx context.Context, db database.Executor, repo database.Repository[T], dst io.Writer) error {
+	q := database.Query{}.Where("category_id", "=", 7).Where("deleted_at", "=", nil)
+	enc := json.NewEncoder(dst)
+	return repo.ChunkByID(ctx, db, q, 2, func(batch []T) (bool, error) {
+		for _, product := range batch {
+			if err := ctx.Err(); err != nil {
+				return false, err
+			}
+			if err := enc.Encode(product); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	})
+}
+~~~
+
+假设符合条件的商品 ID 为 2、5、9。回调依次收到 `[2, 5]` 和 `[9]` 两批商品，输出三行 JSON。没有匹配项时不调用回调。若写入失败，函数返回错误，已经写出的内容会保留。
+
+- 批量大小为 1 至 1000。可用空查询、`Where` 和 `WhereIn`，不接受排序、分页、连接或子查询。映射的 `Dest` 第一项须指向可作为查询参数的主键。
+- 回调返回 `true, nil` 继续，返回 `false, nil` 提前结束。回调报错或上下文取消后不再查询下一批。回调前已保存本批末行的主键，所以即使重排切片或删除已处理的行，也不会因偏移量变化跳过后续记录。
+- 遍历期间保持主键稳定。方法不自动开启事务。若每批都读最新数据，新插入的较大主键可能出现在后续批次，已经越过的主键不会回访。需要一致视图时，由调用方开启能保持同一快照的事务，将该事务作为 `db` 传入。
+
 ## 显式事务
 
 下面的函数可保存为 `modules/app/insert.go`。传入同一个 `tx`，确保插入与随后的读取在同一事务里执行。仓储的 `Insert` 从独立参数取得主键，`Update` 会写入所有映射的非主键字段，包括零值。
