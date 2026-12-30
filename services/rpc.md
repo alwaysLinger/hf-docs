@@ -184,7 +184,7 @@ func TestStockFailover(t *testing.T) {
 
 PHP Hyperf 3.2.9 的默认 `jsonrpc-http` 传输层把非 200 响应转换成空字符串。上述 503 在 `ServiceClient` 侧表现为 `Hyperf\RpcClient\Exception\RequestException`，消息为 `Invalid response.`，错误码为 0。仅凭这个异常无法判断 HTTP 状态或业务是否执行。用请求 ID 核对提供方的入口记录和业务记录，写请求要先查操作结果或依靠幂等键去重。
 
-`app.BeginDrain()` 不负责注销实例、关闭监听器或等待处理器结束。直接把 `rpc.Server` 当作独立 HTTP 服务运行，或另开 TCP 监听器，都不经过这个应用入口。使用 `multiplex.default` 时请另行执行[多路复用服务摘流](#多路复用服务摘流)。
+`app.BeginDrain()` 不负责注销实例、关闭监听器或等待处理器结束。直接把 `rpc.Server` 当作独立 HTTP 服务运行，或另开 TCP 监听器，都不经过这个应用入口。TCP 监听器按协议分别执行[顺序 TCP 服务摘流](#顺序-tcp-服务摘流)或[多路复用服务摘流](#多路复用服务摘流)。
 
 在 HF 框架源码根目录执行 `go test -race -count=1 -v ./rpc -run '^TestRPCDrain$'`，无需注册中心。测试通过表示已接纳的两次调用中一次完成、另一次收到调用方取消，摘流后的新请求未进入处理器。要验证常驻 PHP 客户端，参见 [Nacos 刷新失败时的旧地址](discovery.md#nacos-刷新失败时的旧地址)。
 
@@ -424,6 +424,63 @@ PHP 调 Go 的测试还会在同一条连接上验证摘流。客户端设置 `r
 ## TCP 与 gRPC
 
 `rpc.Server.ServeTCP` 可以把已注册的 JSON-RPC 方法暴露在独立的长度前缀 TCP 监听器上，需设置连接数上限和空闲超时。每条连接顺序处理请求，客户端用 `rpc.Exchange` 收发一条消息。HTTP 骨架不会自动开放 TCP 端口。
+
+PHP Hyperf 3.2.9 的 `jsonrpc-tcp-length-check` 使用 4 字节大端长度前缀，长度只计算 JSON 正文。协议名 `jsonrpc` 默认用 `\r\n` 分帧，不能混用。将下例作为 `services.consumers` 中的一项，替换为实际服务名和地址。直接创建 `ServiceClient` 时，第三个参数也要传 `'jsonrpc-tcp-length-check'`，省略时默认使用 HTTP。
+
+~~~php
+[
+    'name' => 'ExampleService',
+    'protocol' => 'jsonrpc-tcp-length-check',
+    'nodes' => [['host' => '127.0.0.1', 'port' => 19506]],
+    'options' => ['settings' => [
+        'open_length_check' => true,
+        'package_length_type' => 'N',
+        'package_length_offset' => 0,
+        'package_body_offset' => 4,
+    ]],
+]
+~~~
+
+### 顺序 TCP 服务摘流
+
+在 `*rpc.Server` 上调用 `BeginTCPDrain()`，该实例的所有 `ServeTCP` 监听器就会停止接纳新调用。此操作不可逆。同一实例的 HTTP、进程内 `Dispatch` 和 `Respond` 不受影响。`multiplex.default` 另用 [`MultiplexServer.BeginDrain()`](#多路复用服务摘流)。
+
+- 服务端读完一帧后才判断是否接纳。空闲连接和未读完的帧不会拖住摘流。每条连接先写完上一笔响应，再读取下一帧。即使客户端提前发送了下一帧，也不能保证它已获接纳。
+- 摘流后，新旧连接上合法的方法调用收到 `-32002 Server draining`，保留原 `id` 和请求关联信息，业务处理器不会执行。若 JSON 或请求格式有误、期限已过、方法未注册，或 `params` 缺失或类型不符（必须是数组或对象），仍优先返回原错误。
+- 重复调用返回同一个只读通道。所有已接纳帧的响应写完或放弃写入后，通道关闭。它不等待拒绝帧或对端确认，也不关闭监听器。不要在处理器中等待自己的响应。
+
+在处理器外停服。下例假设 `server` 已注册好方法，`ln` 是独立监听器，`stop` 在收到停机信号时取消。用独立上下文控制 `ServeTCP`，先给在途响应最多 3 秒写回，再取消监听并等待其返回。3 秒只限制摘流等待时间，处理器仍需响应取消。
+
+~~~go
+func serveTCP(stop context.Context, server *rpc.Server, ln net.Listener) error {
+    ctx, cancel := context.WithCancel(context.Background())
+    defer cancel()
+    done := make(chan error, 1)
+    go func() { done <- server.ServeTCP(ctx, ln, 64, time.Minute) }()
+
+    select {
+    case err := <-done:
+        return err
+    case <-stop.Done():
+    }
+    select {
+    case <-server.BeginTCPDrain():
+    case <-time.After(3 * time.Second):
+        log.Print("TCP drain deadline reached")
+    }
+    cancel()
+    if err := <-done; !errors.Is(err, context.Canceled) {
+        return err
+    }
+    return nil
+}
+~~~
+
+PHP 的 `ServiceClient` 收到摘流错误后抛出 `RequestException`，错误码为 `-32002`。非池化的 `JsonRpcTransporter` 分别对建连和发送调用 `retry(2, …)`，不读取 `retry_count`。收到协议错误不会触发这两处重试。业务方法也可以返回同码错误。写入结果不明时，先核对操作记录或通过幂等键去重，避免重复写入。
+
+在 HF 框架源码根目录运行 `go test -race -count=1 -run '^TestTCPDrain$' ./rpc`。按[本机联调](#在本机验证双向互通)准备隔离的 `HYPERF_PHP_HOME` 后，执行 `bash .github/checks/services/services-check.sh php`。确认 `TestHyperfTCPDrain` 通过。PHP 在同一连接上连续发起 3 次调用，第一笔成功，后两笔收到 `-32002`，Go 处理器只执行一次。
+
+### gRPC 服务
 
 使用 gRPC 时，项目需要引用包含 `grpc` 的完整框架模块和 grpc-go。默认骨架随附的精简运行时不含该包。保留 `.proto` 生成的原生客户端和注册函数，使用框架的 `grpc.NewClient`、`grpc.NewServer` 创建连接与服务端，分别配置传输凭据。一元调用的默认超时为 3 秒，单条消息默认为 4 MiB。连接可复用，使用完毕由持有方关闭。
 

@@ -110,4 +110,4 @@ docker run --rm --stop-timeout 40 \
 
 自行管理应用时，在旧实例上调用 `app.BeginDrain()`，让存活探针在摘流期间继续工作。对 [HTTP JSON-RPC 服务](rpc.md#rpc-服务摘流)，应分别核对入口拒绝数和业务实际执行数。回退时启动新的健康实例并重新注册，已摘流的实例不能恢复接单。若需直接请求关闭，可从同步回调调用 `app.RequestShutdown()`，它会同时拒绝新探针和命令。外部管理程序可用 `app.Shutdown(ctx)` 限制本次等待时间，超时后清理继续。详见[应用生命周期](../core/lifecycle.md)。
 
-若同一进程另开了 [`multiplex.default` 监听器](rpc.md#多路复用服务摘流)，还要对每个 `rpc.MultiplexServer` 调用 `server.BeginDrain()`。给在途响应预留写回时间，等完成信号或预算耗尽后再取消 `ServeTCP` 的上下文。等待它返回后再释放共用的数据库等资源。直接把进程信号转成 `ServeTCP` 的取消信号会立即断开连接。
+同一进程另开的 TCP 监听器需分别摘流。对[顺序 JSON-RPC](rpc.md#顺序-tcp-服务摘流) 调用 `rpc.Server` 的 `BeginTCPDrain()`，对 [`multiplex.default`](rpc.md#多路复用服务摘流) 调用 `rpc.MultiplexServer` 的 `BeginDrain()`。先通知所有实例停止接纳新调用，再在同一停机预算内等待各自的完成信号。响应写完或预算耗尽后，取消各自的 `ServeTCP` 上下文，等所有监听器退出后再释放共用的数据库等资源。直接用进程信号取消 `ServeTCP` 可能截断在途响应。
