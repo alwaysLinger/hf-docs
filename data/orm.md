@@ -224,6 +224,16 @@ func hasCups[T any](ctx context.Context, db database.Executor, products orm.Mode
 | 恢复 | restoring → saving → updating → updated → saved → restored | `orm.Restored` |
 | 查询 | 每条可见记录触发 retrieved | 无 |
 
+### 区分已写入和已提交
+
+`On` 收到 `created` 时，当前保存点中的插入已经成功，外层事务仍可能回滚。只有外层确认提交后才会调用 `AfterCommit`。需要可靠投递的通知请使用[事务发件箱](../services/queue.md)。如果 SQLite 的冲突策略忽略了插入，`Create` 返回错误，即使相同主键的记录本来就存在，也不会触发 `created`、`saved` 或提交事件。MySQL 全量更新为同一个值时，影响零行仍可成功。
+
+启用任一回调后，`Create` 和全量 `Update` 会在同一保存点内按主键回读映射列。请保留读取权限，并为每次写入多预留一次查询。回读失败会撤销这次操作。事件反映该次写入时数据库实际保存的值，包括默认值和类型转换。同一事务后续再次修改该行，不会改写此前的快照。
+
+每次模型写入只解析一次主键。若自定义主键实现 `driver.Valuer`，锁定、写入和回读都会使用同一个值。不同操作之间仍须确保主键稳定。
+
+仅在写入前的回调修改允许的字段。`On` 中的写后值只在回调期间借用，切片与指针指向的内容也只能读取。需要在回调外持有时请自行复制。自定义扫描器应为每行提供独立存储。调用方在 `Create` 返回后可复用自己的字节缓冲区。
+
 没有变更的 `UpdateDirty` 仍会读取并检查记录，通常只触发 saving、saved，不发送更新通知。直接调用仓储会绕过模型事件和软删除保护。依赖事件实现[缓存失效](cache.md#在事务提交后删除旧值)时，请统一写入入口。
 
 从现有 MySQL 表生成映射，可通过环境变量 `HF_MYSQL_DSN` 提供连接串，再执行 `hf make model --from-db Product products`。它与手写字段规格的生成命令二选一，不会覆盖已有文件。默认要求单列主键，时间列可映射成 `sql.NullTime`。
