@@ -121,6 +121,23 @@ curl -fsS http://127.0.0.1:19504/readyz && ./service billing announce
 
 等 Consul 健康检查通过，在第三个终端运行 `./service billing call`，预期输出 `invoice-42`。在第二个终端按 Ctrl+C，等待注销完成。若没有其他健康实例，再次调用会收到 `discovery.ErrNoNodes`。此时仍可直接访问原 HTTP 服务。最后停止第一个终端的服务。
 
+### Consul HTTP 就绪检查
+
+`discovery.NewConsul` 默认让 Consul 检查 TCP 端口。旧实例已停止接单但仍在监听时，这项检查仍可能通过。要让 Consul 根据业务就绪状态筛选实例，可把上例的 `localConsul` 换成以下实现，重新构建并注册。
+
+~~~go
+func localConsul() (*discovery.Consul, error) {
+	cfg := discovery.Config{Endpoint: "http://127.0.0.1:8500"}
+	return discovery.NewConsulWithHTTPCheck(cfg, "/readyz")
+}
+~~~
+
+Consul 代理沿用 `Node.URL` 的协议、主机和端口，向 `http://127.0.0.1:19504/readyz` 发送 GET 请求。RPC 路径仍是 `/rpc`。检查不跟随重定向，使用 HTTPS 时保留证书校验。请确保代理能直接访问就绪路径，`Config.Token` 只用于访问 Consul。
+
+- 传入 `/` 或以 `/` 开头的路径，例如 `/internal/readyz`。每段长 1 至 127 个字符，首字符可用 ASCII 字母、数字、`-` 或 `_`，其余字符还可用 `.`。完整 URL、查询串、片段和百分号转义会返回 `discovery.ErrInvalid`。
+- 两种检查的间隔均为 1 秒，持续 `critical` 的自动注销阈值均为 2 分钟。就绪探针从 200 变为 503 后，等 Consul 将实例标为 `critical`，`Resolve` 就会排除该实例，无需等到注销。停机时仍应主动关闭注册句柄。
+- PHP Hyperf 3.2.9 的 Consul 驱动注册 `jsonrpc-http` 时默认检查 `GET /`，持续 `critical` 的注销阈值默认是 90 分钟。[互通测试](rpc.md#独立-http-服务摘流)中的常驻 PHP 客户端每 5 秒刷新一次。刷新前仍可能访问旧地址，提供方应配合[摘流](rpc.md#rpc-服务摘流)拒绝新业务。
+
 ## 持续更新节点池
 
 `Refresh` 适用于一次性查询。常驻客户端可在启动时刷新一次，然后把同一个池交给 RPC 客户端和订阅循环。为每个池启动一个更新循环，由应用负责取消上下文并等待退出。
@@ -283,7 +300,7 @@ func TestSnapshotExpiry(t *testing.T) {
 同时上线多个实例时，用 [`RegisterGroup` 管理整组的回滚与注销](governance.md#一组服务共同启动和退出)。
 
 - `Endpoint` 填注册中心的 HTTP 或 HTTPS 根地址，不附加 API 路径。`Node.URL` 则应填消费方可达的完整服务地址，含端口和 RPC 路径。跨容器部署要换成可路由地址。样例的回环地址仅适合本机。
-- Consul 的 `Config.Token` 用于 ACL。实例 ID 在同一个代理内须唯一。内置 TCP 检查只能确认端口可连接，应用需自行判断业务是否就绪。
+- Consul 的 `Config.Token` 用于 ACL。实例 ID 在同一个代理内须唯一。按服务的下线需求选择默认 TCP 检查或 [HTTP 就绪检查](#consul-http-就绪检查)。
 - Nacos 使用 `discovery.NewNacos`、HTTP v1 临时实例、5 秒心跳。配置 `Group` 和 `Namespace` 选择分组与命名空间。实例地址使用 IP，默认分组为 `DEFAULT_GROUP`。当前适配器不接受 Consul 的 `Token` 选项。
 - `RegisterScoped` 同步注册，成功后保持注册直至父上下文取消、心跳失败或显式调用 `reg.Close()`。使用进程级上下文，避免把短请求的上下文传入。`Close` 等待一次注销完成，合并返回心跳与注销错误，注销使用单独的 3 秒超时。
 - 上线时先启动监听并确认业务就绪，再注册。下线时撤销注册并启动摘流，按停机预算等待在途请求。注册中心写入超时的结果可能不确定，复用实例 ID 前应查询并确认实际状态。
