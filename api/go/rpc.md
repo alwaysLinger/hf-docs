@@ -1,6 +1,6 @@
 # RPC 与传输协议
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`rpc`](#rpc) · [`protocol`](#protocol) · [`grpc`](#grpc)
 
@@ -19,11 +19,11 @@
 
 `Client.Call` 要求有效的追踪上下文和非空方法名，`Params` 要编码为 JSON 对象或数组。每次尝试都从 `Next` 取得含 RPC 路径的可信地址。`Invoke[In, Out]` 使用具名参数，返回值不符时得到零值和 `ErrProtocol`。`CallWithPool`、`InvokeWithPool` 改用传入的节点池逐次选址并报告结果。
 
-`Client.Timeout` 必须为正，重试和退避共用时限，还会受父上下文及追踪期限约束。HTTP 状态非 200 时返回 `HTTPError`。只有幂等调用才可能在传输错误或 HTTP 502、503、504 后重试，协议错误不会自动重试。参见[强类型调用切换节点](../services/rpc.md#强类型调用切换节点)。
+`Client.Timeout` 必须为正，重试和退避共用时限，还会受父上下文及追踪期限约束。HTTP 状态非 200 时返回 `HTTPError`。只有幂等调用才可能在传输错误或 HTTP 502、503、504 后重试，协议错误不会自动重试。参见[强类型调用切换节点](../../services/rpc.md#强类型调用切换节点)。
 
 顺序 TCP 上，`Server.ServeTCP` 接管监听器，每条连接依次处理请求。`Exchange` 独占借入一条连接，出错后应关闭连接。对接 Hyperf 的 `multiplex.default` 时用 `NewMultiplexServer`，通过 `Handle` 注册精确路径。`MultiplexServer.ServeTCP` 分别限制连接数和每条连接的并发数。处理器可以并发运行，只把可公开的信息放进 `MultiplexResult.Context`。需要兼容缺失 ID、空上下文、缺少前导斜杠或映射错误码时，用 `NewMultiplexServerWithOptions` 逐项开启。
 
-[停止接收新调用](../services/rpc.md#rpc-服务摘流)时，HTTP、顺序 TCP 和多路复用分别调用 `BeginHTTPDrain`、`BeginTCPDrain`、`BeginDrain`。三者独立且不可逆。在处理器外限时等待返回的通道关闭，再关闭 HTTP 服务或取消 TCP 服务。通道关闭只表示已接纳的响应写完或放弃，不能证明对端已收到。
+[停止接收新调用](../../services/rpc.md#rpc-服务摘流)时，HTTP、顺序 TCP 和多路复用分别调用 `BeginHTTPDrain`、`BeginTCPDrain`、`BeginDrain`。三者独立且不可逆。在处理器外限时等待返回的通道关闭，再关闭 HTTP 服务或取消 TCP 服务。通道关闭只表示已接纳的响应写完或放弃，不能证明对端已收到。
 
 ### 服务端与分发
 
@@ -139,7 +139,7 @@ type HTTPError int
 
 `NewMux(conn, limit)` 接管一条连接，`limit` 是正数。`Call` 用不同通道并发等待响应，迟到的结果不会交给后续调用。`Ping` 独占通道 0，期望收到 `pong`。达到并发上限或已有心跳在等待时，再申请相应通道会得到 `ErrBusy`。
 
-连接读写失败时，所有在途请求都会失败。调用方负责重新建连和判断能否重发。`Close` 关闭底层连接，可重复调用。参见[从 Go 调用 PHP 服务](../services/rpc.md#go-调用-php-hyperf-服务)。
+连接读写失败时，所有在途请求都会失败。调用方负责重新建连和判断能否重发。`Close` 关闭底层连接，可重复调用。参见[从 Go 调用 PHP 服务](../../services/rpc.md#go-调用-php-hyperf-服务)。
 
 ~~~text
 const MaxFrame untyped int = 2097152
@@ -172,7 +172,7 @@ type Mux struct
 | 运行服务 | `Serve` 接管监听器。取消上下文后先等待已有调用，超过正数宽限期则中断传输。处理器仍要响应取消。公开业务错误请返回明确的 gRPC 状态，意外错误和 panic 对外报告 `Internal`。 |
 | 转换数据 | `MapResource` 按 protobuf JSON 规则转换，拒绝未知字段，出错时保留目标原值。跨 JSON 传递 64 位 ID 宜用十进制字符串。 |
 
-仅在直接处理 HTTP/2 字节流时使用 `Pack`、`Unpack`。grpc-go 已自行封帧。`Unpack` 要求恰好一帧未压缩消息，超限、截断或多余字节返回 `ErrFrame`，无效的目标消息返回 `ErrMessage`。读取 HTTP 请求体时需另行限长。参见 [gRPC 服务](../services/rpc.md#grpc-服务)。
+仅在直接处理 HTTP/2 字节流时使用 `Pack`、`Unpack`。grpc-go 已自行封帧。`Unpack` 要求恰好一帧未压缩消息，超限、截断或多余字节返回 `ErrFrame`，无效的目标消息返回 `ErrMessage`。读取 HTTP 请求体时需另行限长。参见 [gRPC 服务](../../services/rpc.md#grpc-服务)。
 
 ~~~text
 var ErrFrame error

@@ -1,6 +1,6 @@
 # ORM 与索引
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`orm`](#orm) · [`scout`](#scout) · [`elasticsearch`](#elasticsearch) · [`starter/catalog`](#startercatalog)
 
@@ -8,7 +8,7 @@
 
 `github.com/hyperf/hf/orm` · [源码](https://github.com/hyperf/hf/tree/main/orm)
 
-`New` 在 `database.Repository[T]` 上增加可见范围、事件和关联查询。用 `Options.Key` 取主键，启用[软删除](../data/orm.md#创建带软删除的模型)时一起提供非主键列名 `DeletedAt`、状态判断 `Deleted` 和设置函数 `Mark`。模型本身不持有连接，共享时回调必须支持并发。
+`New` 在 `database.Repository[T]` 上增加可见范围、事件和关联查询。用 `Options.Key` 取主键，启用[软删除](../../data/orm.md#创建带软删除的模型)时一起提供非主键列名 `DeletedAt`、状态判断 `Deleted` 和设置函数 `Mark`。模型本身不持有连接，共享时回调必须支持并发。
 
 `Find` 默认对已删除的行返回 `sql.ErrNoRows`，`List` 在排序、分页前排除已删除行。可见行逐条触发 `Retrieved`。`WithDeleted` 返回扩大读取范围的副本，不能借此直接更新已删除的行。
 
@@ -23,9 +23,9 @@
 
 `Create` 要求实际插入一行。如果 SQLite 的冲突策略忽略插入，方法会返回错误，不触发 `Created` 或 `Saved`。MySQL 将已有字段更新为相同值时，`Update` 返回成功仍可能只影响零行。
 
-设置 `On` 或 `AfterCommit` 后，`Create` 和全量 `Update` 会在保存点内按主键回读映射列，让回调看到数据库实际保存的值。请预留一次额外查询，确保有读取权限，自定义扫描器须为每行分配独立存储。回读失败会撤销本次操作。`Created` 等同步事件发生时，外层事务仍可能回滚。[确认提交](../data/orm.md#区分已写入和已提交)后才调用 `AfterCommit`，此时回调失败不能撤销提交。
+设置 `On` 或 `AfterCommit` 后，`Create` 和全量 `Update` 会在保存点内按主键回读映射列，让回调看到数据库实际保存的值。请预留一次额外查询，确保有读取权限，自定义扫描器须为每行分配独立存储。回读失败会撤销本次操作。`Created` 等同步事件发生时，外层事务仍可能回滚。[确认提交](../../data/orm.md#区分已写入和已提交)后才调用 `AfterCommit`，此时回调失败不能撤销提交。
 
-[只更新变更列](../data/orm.md#只更新变更列)时，`Model.Dirty` 返回按名称排序的变更列，`UpdateDirty` 对比调用方提供的原始快照和编辑结果。例如只改商品标题时，其他人刚修改的分类会保留，同列冲突仍以后写者为准。最终没有变化时会触发 `Saved`，跳过 UPDATE 和提交后的更新通知。
+[只更新变更列](../../data/orm.md#只更新变更列)时，`Model.Dirty` 返回按名称排序的变更列，`UpdateDirty` 对比调用方提供的原始快照和编辑结果。例如只改商品标题时，其他人刚修改的分类会保留，同列冲突仍以后写者为准。最终没有变化时会触发 `Saved`，跳过 UPDATE 和提交后的更新通知。
 
 需要跨多次编辑保留差异时，用 `Track(original, clone)` 创建独立的编辑器。`clone` 必须复制每个可变字段，编辑器不能并发共享。
 
@@ -38,9 +38,9 @@
 | `DiscardChanges` | 恢复基线，清空两组差异。 |
 | `Save`、`SaveExcept` | 保存变更列，外层提交成功后更新基线。每个编辑器每笔事务只保存一次，等 `Within` 返回后再编辑。`SaveExcept` 的回调执行两次，仅将要延后保存的字段从第二个参数复制到第一个参数。 |
 
-[批量加载关联](../data/orm.md#批量加载关联)时，`Batch` 把仓储或模型转换成 `Loader`，每批最多 500 个键，每页 500 行。`HasOne` 省略没有结果的键，同一键匹配多行则返回 `ErrCardinality`。`HasMany` 保留加载顺序，未匹配的键得到空切片。`ManyToMany` 根据中间表顺序及重复次数组装结果，跳过缺失或不可见的目标。
+[批量加载关联](../../data/orm.md#批量加载关联)时，`Batch` 把仓储或模型转换成 `Loader`，每批最多 500 个键，每页 500 行。`HasOne` 省略没有结果的键，同一键匹配多行则返回 `ErrCardinality`。`HasMany` 保留加载顺序，未匹配的键得到空切片。`ManyToMany` 根据中间表顺序及重复次数组装结果，跳过缺失或不可见的目标。
 
-只需[按分类统计商品](../data/orm.md#按分类统计商品)时，用 `WithCount` 或 `WithExists`，没有记录的分类会得到 0 或 `false`。二者遵循软删除可见性，不触发 `Retrieved`。调用方用 `Where` 或 `WhereIn` 显式提供租户等条件。每条语句最多 500 个不同键、999 个绑定参数。字符串键的数据库比较规则应与 Go 相符，多批查询要求一致时使用快照事务。
+只需[按分类统计商品](../../data/orm.md#按分类统计商品)时，用 `WithCount` 或 `WithExists`，没有记录的分类会得到 0 或 `false`。二者遵循软删除可见性，不触发 `Retrieved`。调用方用 `Where` 或 `WhereIn` 显式提供租户等条件。每条语句最多 500 个不同键、999 个绑定参数。字符串键的数据库比较规则应与 Go 相符，多批查询要求一致时使用快照事务。
 
 `JSON[T]` 通过 `Scan` 和 `Value` 在 SQL 与 Go 之间转换。SQL NULL 对应 `Valid=false`，要存 JSON 文档 `null`，请使用可空的 `T` 并设 `Valid=true`。
 

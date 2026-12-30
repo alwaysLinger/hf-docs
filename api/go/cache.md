@@ -1,6 +1,6 @@
 # 缓存与存储
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`components/redis`](#componentsredis) · [`cache`](#cache) · [`modelcache`](#modelcache) · [`memory`](#memory) · [`filesystem`](#filesystem)
 
@@ -17,7 +17,7 @@
 
 `ConfigProvider` 提供基础配置，默认前缀为 `app`、数据库为 0、建连超时为 2 秒。`HFConfigTemplate` 仅公开数据库编号和建连超时。`ClientDefaults` 增加模式、用户名、读写超时、连接池及重试设置。前缀不能为空白，需由应用用于构造键。旧版单机代码可继续用 `Open` 和 `Options`，`StandaloneOptions` 只提取旧结构支持的字段。
 
-`MaxRetries` 为 0 时沿用驱动默认值，为 -1 时禁止因传输失败而重放命令，集群仍处理 `MOVED` 和 `ASK` 重定向。若写入后丢失回包，调用方仍需核对写入结果。参见[控制重试与连接池](../data/cache.md#控制重试与连接池)。
+`MaxRetries` 为 0 时沿用驱动默认值，为 -1 时禁止因传输失败而重放命令，集群仍处理 `MOVED` 和 `ASK` 重定向。若写入后丢失回包，调用方仍需核对写入结果。参见[控制重试与连接池](../../data/cache.md#控制重试与连接池)。
 
 ~~~text
 const HFConfigTemplate untyped string = "{\"db\":0,\"dial_timeout\":\"2s\"}"
@@ -55,7 +55,7 @@ type Options struct
 
 `github.com/hyperf/hf/cache` · [源码](https://github.com/hyperf/hf/tree/main/cache)
 
-只在单个进程内复用数据，选 `NewLocal(capacity, ttl)`，容量和有效期都必须为正。这个[本地 LRU 缓存](../data/cache.md#进程内-lru-缓存)可并发使用。`Set` 保存副本并重置有效期，`Get` 返回副本并更新使用顺序，命中不会续期。空值也能命中，应检查布尔返回值。容量满时先淘汰已过期的条目，再淘汰最久未使用的条目。
+只在单个进程内复用数据，选 `NewLocal(capacity, ttl)`，容量和有效期都必须为正。这个[本地 LRU 缓存](../../data/cache.md#进程内-lru-缓存)可并发使用。`Set` 保存副本并重置有效期，`Get` 返回副本并更新使用顺序，命中不会续期。空值也能命中，应检查布尔返回值。容量满时先淘汰已过期的条目，再淘汰最久未使用的条目。
 
 跨进程共享缓存时，用 `New(client, namespace)` 创建 `Store`。应用负责关闭传入的同步 Redis 客户端，不能传入管道。命名空间限 1～64 个英文字母、数字、下划线或连字符。键不能为空，写入和租约的有效期至少为 1 毫秒。
 
@@ -64,10 +64,10 @@ type Options struct
 | `Get`、`Set`、`Delete` | `Get` 返回值、命中标记和错误，未命中为 `nil, false, nil`。写入或删除会撤销正在加载旧值的任务的写入资格。 |
 | `Remember` | 未命中时，持有 30 秒租约的调用方执行加载，竞争者每 20 毫秒重新检查。为请求设置截止时间，加载函数须可重复执行，避免等待同一个键。租约失效后再尝试写回会返回 `ErrLost`。 |
 | `RememberAhead` | 剩余有效期不超过 `ahead` 时同步刷新，其余请求仍可读取未过期的值。刷新窗口按毫秒计算，至少 1 毫秒且小于总有效期。加载失败时，若上下文仍有效，会重读当前值并随错误返回，旧值不会续期。 |
-| `Acquire`、`Renew`、`Release` | [任务租约](../data/cache.md#独立任务租约)已被占用时返回 `ErrBusy`。续期或释放时校验持有者，失去租约返回 `ErrLost`。租约不能阻止外部数据库写入。 |
+| `Acquire`、`Renew`、`Release` | [任务租约](../../data/cache.md#独立任务租约)已被占用时返回 `ErrBusy`。续期或释放时校验持有者，失去租约返回 `ErrLost`。租约不能阻止外部数据库写入。 |
 | `RateLimit` | 返回按主体共享的令牌桶函数。额度为正，周期为正整数毫秒。先检查错误，再看等待时间，零表示已放行，正值表示还要等待。每种策略独用命名空间，禁用客户端自动重放。 |
 
-例如商品标题缓存 5 分钟、[提前 30 秒刷新](../data/cache.md#提前刷新热门键)，只有请求落在最后 30 秒内才会触发提前加载，没有常驻刷新任务。
+例如商品标题缓存 5 分钟、[提前 30 秒刷新](../../data/cache.md#提前刷新热门键)，只有请求落在最后 30 秒内才会触发提前加载，没有常驻刷新任务。
 
 ~~~text
 var ErrBusy error
@@ -103,14 +103,14 @@ type Store struct
 
 `Find` 命中时直接解码，未命中时只从主库加载并回填。若加载或解码得到的 ID 与请求不符，返回 `ErrIdentity`。事务内、已切回主库的会话及按 GTID 定位的会话会跳过 Redis，直接用会话的 `Reader()` 查询。`Forget` 按 ID 删除缓存，`AfterCommit` 可用作 ORM 的提交后回调。
 
-如果进程可能在提交数据库后、删除缓存前退出，使用[持久化失效补偿](../data/cache.md#持久化失效补偿)。
+如果进程可能在提交数据库后、删除缓存前退出，使用[持久化失效补偿](../../data/cache.md#持久化失效补偿)。
 
 1. `NewInvalidations` 默认用 MySQL，`NewInvalidationsFor` 还支持 PostgreSQL。每个缓存命名空间使用独立的表，传入可重复执行的删除函数。`Migration` 返回建表计划，不自动执行，也不自动删表回退。
 2. 每笔修改都在同一事务内用 `Enqueue` 写入与读取时相同的缓存键，长度为 1～512 字节。错误须返回给外层事务。提交成功后立即尝试删除缓存。
 3. 使用 `WithInvalidations` 返回的新模型读取，保留原模型的读入口仍会绕过补偿检查。会话与补偿表必须共享同一个主库连接池。有待处理记录时直接读主库。
 4. `Replay` 每批处理 1～1000 条，遇到单条失败会继续处理其他记录。返回本次成功确认的记录数及合并后的错误。并发执行或崩溃恢复可能重复调用删除函数。
 
-若查询计划显示按缓存键检查待处理记录的代价过高，可用 `CacheKeyIndexMigration` [为补偿键增加非唯一索引](../data/cache.md#为补偿键增加索引)。保留原建表迁移，用新版本号追加索引迁移。MySQL 的 `schema` 传空字符串，PostgreSQL 传表所在的实际模式名，最多 63 字节。先检查返回错误，再安排维护窗口执行。PostgreSQL 建索引会阻塞写入，MySQL 执行失败后须核对表结构和迁移历史。回退该版本只删除索引，待处理记录仍然保留。
+若查询计划显示按缓存键检查待处理记录的代价过高，可用 `CacheKeyIndexMigration` [为补偿键增加非唯一索引](../../data/cache.md#为补偿键增加索引)。保留原建表迁移，用新版本号追加索引迁移。MySQL 的 `schema` 传空字符串，PostgreSQL 传表所在的实际模式名，最多 63 字节。先检查返回错误，再安排维护窗口执行。PostgreSQL 建索引会阻塞写入，MySQL 执行失败后须核对表结构和迁移历史。回退该版本只删除索引，待处理记录仍然保留。
 
 ~~~text
 var ErrIdentity error

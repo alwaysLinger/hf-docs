@@ -1,6 +1,6 @@
 # HTTP 服务与校验
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`web`](#web) · [`validation`](#validation) · [`session`](#session)
 
@@ -19,9 +19,9 @@
 | 上传文件 | `Upload` 必须填写 `AllowedTypes`，零值限制默认为请求 8 MiB、单文件 4 MiB、单字段 64 KiB、4 个文件和 32 个字段。用 `Uploads` 取表单，`Open` 返回的读取器须在本次处理结束前读完并关闭。 |
 | 生成响应 | `Text` 返回文本，`JSON` 在内存中编码完整响应，编码失败把错误交回异常链。`HTTPError.Error()` 只返回 `Message`，需要状态码时读取 `Status`。专用处理器放在 `JSONExceptions` 前，首个匹配者生效。`WithErrorHeaders` 只传递与状态匹配的认证挑战、允许方法和重试延迟。 |
 
-更新商品时，`Optional[bool].Get()` 的第二个返回值决定是否写入。省略 `enabled` 时得到 `false, false`，明确提交 `false` 时得到 `false, true`。如果备注还允许清空，可用 `Optional[*string]` 接收显式的 `null`。参见 [PATCH 绑定示例](../web/request.md#用-patch-区分省略和零值)。
+更新商品时，`Optional[bool].Get()` 的第二个返回值决定是否写入。省略 `enabled` 时得到 `false, false`，明确提交 `false` 时得到 `false, true`。如果备注还允许清空，可用 `Optional[*string]` 接收显式的 `null`。参见 [PATCH 绑定示例](../../web/request.md#用-patch-区分省略和零值)。
 
-`NewServer` 创建的服务在 `ServeHTTP` 分发前解析输入，解析失败不会触发请求事件。使用 `New` 时，`Inputs` 只能读取查询参数。正常分发依次触发 `Received`、`Handled` 和 `Terminated`，最后一个事件能观察到写回失败。要记录处理器返回的错误及向外传播的 panic，给 `ReportFailures` 传入[已启用异常记录的 `Signals`](telemetry.md#telemetry)，并把它放在追踪中间件内侧。HTTP 4xx 不计入这类异常。另见[路由](../web/routing.md)、[响应](../web/response.md)和[中间件](../web/middleware.md)。
+`NewServer` 创建的服务在 `ServeHTTP` 分发前解析输入，解析失败不会触发请求事件。使用 `New` 时，`Inputs` 只能读取查询参数。正常分发依次触发 `Received`、`Handled` 和 `Terminated`，最后一个事件能观察到写回失败。要记录处理器返回的错误及向外传播的 panic，给 `ReportFailures` 传入[已启用异常记录的 `Signals`](telemetry.md#telemetry)，并把它放在追踪中间件内侧。HTTP 4xx 不计入这类异常。另见[路由](../../web/routing.md)、[响应](../../web/response.md)和[中间件](../../web/middleware.md)。
 
 ### 路由与服务
 
@@ -173,7 +173,7 @@ type Response struct
 | `String`、`Boolean`、`Integer`、`Array` | 检查 JSON 类型。`Integer` 接受能按十进制解析为 `int64` 的 JSON 数字。 |
 | `Length`、`Match`、`Custom` | 长度按 Unicode 码点或元素个数计算，含两端。正则匹配整串需自行加锚点。自定义检查接收规范化值，数值为 `json.Number`，请勿原地修改。 |
 
-`lines.*.sku` 只遍历实际存在的明细。要拒绝空数组，还需单独约束 `lines`。`Nullable` 让显式的 `null` 跳过普通规则，`Required` 等存在性检查仍会执行。空字符串和空数组仍需参与校验。`Bail` 在首个失败处停止该字段的后续检查。`Errors.Error()` 只返回 `validation failed`。用 `errors.As` 提取 `*Errors`，按 `Order` 访问 `Fields` 中的错误码。`ErrInput`、`ErrRules` 和 `ErrUnauthorized` 分别指向输入、规则配置与授权问题。参见[校验订单明细](../core/validation.md)。
+`lines.*.sku` 只遍历实际存在的明细。要拒绝空数组，还需单独约束 `lines`。`Nullable` 让显式的 `null` 跳过普通规则，`Required` 等存在性检查仍会执行。空字符串和空数组仍需参与校验。`Bail` 在首个失败处停止该字段的后续检查。`Errors.Error()` 只返回 `validation failed`。用 `errors.As` 提取 `*Errors`，按 `Order` 访问 `Fields` 中的错误码。`ErrInput`、`ErrRules` 和 `ErrUnauthorized` 分别指向输入、规则配置与授权问题。参见[校验订单明细](../../core/validation.md)。
 
 ### 入口、规则配置与错误
 

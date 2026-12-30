@@ -1,6 +1,6 @@
 # 定时任务与后台执行
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`schedule`](#schedule) · [`task`](#task) · [`starter/tasks`](#startertasks)
 
@@ -14,7 +14,7 @@
 - 多实例需一起设置 `Redis`、`LeaseKey` 和 `TTL`，租期至少 3 毫秒且取整毫秒。并发抢占失败返回 `ErrOverlap`。续租失败会取消回调上下文，应立即停止后续写入并检查 `ErrLeaseLost`。
 - 用 `NewSlotJob` 为成功执行过的 UTC 时刻保存完成标记，要求 Redis 和至少 1 秒的整毫秒保留期。回调收到计划时间。`SlotJob.Run` 不自动补跑，`RunAt` 只接受已经到期且符合规则的整秒，已完成返回 `ErrSlotDone`。
 
-要把每次调度变成队列任务，可用 `NewSlotPublisher`。它在构造时编码载荷，消息 ID 为 `<Config.Name>:<Unix 秒>`，单独传入的 `name` 为队列任务名。若发布后丢失回执，仍需按 ID 去重。参见[可补跑的多实例任务](../services/scheduler.md#编写可补跑的多实例任务)。
+要把每次调度变成队列任务，可用 `NewSlotPublisher`。它在构造时编码载荷，消息 ID 为 `<Config.Name>:<Unix 秒>`，单独传入的 `name` 为队列任务名。若发布后丢失回执，仍需按 ID 去重。参见[可补跑的多实例任务](../../services/scheduler.md#编写可补跑的多实例任务)。
 
 ~~~text
 var ErrLeaseLost error
@@ -50,7 +50,7 @@ type SlotJob struct
 
 用 `New(limit)` 限制进程内同时执行的任务数，`limit` 必须大于零。`Submit` 在容量已满时立即返回 `ErrBusy`，不会额外启动等待的 goroutine。任务用提交时的上下文响应取消，回调 panic 会转为错误。
 
-`Future.Wait` 可以反复调用。等待超时只结束这一次等待，任务可能稍后完成。例如首次等待返回 `context.DeadlineExceeded` 后，可换一个上下文再取结果。`Shutdown` 停止接收新任务并等待已接收的任务退出，新提交返回 `ErrClosed`。若等候超时，可再次调用 `Shutdown`。进程崩溃后还要恢复的任务请用[持久化队列](../services/queue.md)。
+`Future.Wait` 可以反复调用。等待超时只结束这一次等待，任务可能稍后完成。例如首次等待返回 `context.DeadlineExceeded` 后，可换一个上下文再取结果。`Shutdown` 停止接收新任务并等待已接收的任务退出，新提交返回 `ErrClosed`。若等候超时，可再次调用 `Shutdown`。进程崩溃后还要恢复的任务请用[持久化队列](../../services/queue.md)。
 
 ~~~text
 var ErrBusy error
@@ -74,7 +74,7 @@ type Pool struct
 
 `Publish(ctx, "job-42", "tea")` 接受 1 至 4096 字节的 UTF-8 值。调用方指定的任务 ID 最长 64 个字符，首字符为英文字母或数字，后续可加点、下划线或连字符。格式不符返回 `ErrInvalid`，同一 ID 改投其他值返回 `ErrConflict`。`Result` 在结果写入前返回 `ErrNotFound`，成功后返回 `tea`。`New` 创建的服务不会自动清除结果键，结果的生命周期和成功任务的 24 小时去重窗口分开管理。
 
-`Schedule(ctx, rule, false)` 按 UTC 等待未来的调度时刻。传 `true` 或调用 `ScheduleOnce` 会先校验规则，然后立即触发当前 UTC 秒，即使这一秒不匹配规则。`ScheduleOnce` 返回 `tick:<Unix 秒>`，可据此查询结果 `scheduled`。参见[创建并处理第一个任务](../services/queue.md#创建并处理第一个任务)。
+`Schedule(ctx, rule, false)` 按 UTC 等待未来的调度时刻。传 `true` 或调用 `ScheduleOnce` 会先校验规则，然后立即触发当前 UTC 秒，即使这一秒不匹配规则。`ScheduleOnce` 返回 `tick:<Unix 秒>`，可据此查询结果 `scheduled`。参见[创建并处理第一个任务](../../services/queue.md#创建并处理第一个任务)。
 
 ~~~text
 var ErrConflict error

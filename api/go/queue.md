@@ -1,6 +1,6 @@
 # 队列与可靠投递
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`queue`](#queue) · [`queue/reliable`](#queuereliable) · [`queue/outbox`](#queueoutbox) · [`async`](#async)
 
@@ -20,7 +20,7 @@
 
 `Publisher.Publish` 返回 `ErrPublishUnknown` 时，写入已经开始，重复发布可能产生两次投递。消费者应按业务键幂等处理。`Worker.Run` 借用驱动，每个驱动同时只运行一个 `Consume`。停机时取消上下文，等消费返回再由所有者调用 `Close`。
 
-需要[按键串行处理](../services/queue.md#按键分区处理同步任务)时，用 `NewPartitions` 创建 1 至 65536 个分区。`Do` 按键的哈希值选择分区，支持取消等待。回调应在确认消息后再返回，不能重入同一分区。互斥只在本进程内生效。
+需要[按键串行处理](../../services/queue.md#按键分区处理同步任务)时，用 `NewPartitions` 创建 1 至 65536 个分区。`Do` 按键的哈希值选择分区，支持取消等待。回调应在确认消息后再返回，不能重入同一分区。互斥只在本进程内生效。
 
 ### 消息与投递
 
@@ -96,7 +96,7 @@ type Worker struct
 
 `Attempts` 是总执行次数，范围为 1 至 10000。`cfg.WithHyperfRetries(2)` 返回新配置，允许首次加两次重试，未给延时列表时每次等 10 秒。`RetryDelays` 覆盖固定的 `Backoff`，用完后重复最后一项。首次入队时保存重试策略。`RetryAfter` 只可延长暂时失败的等待时间，无法绕过永久失败或次数限制。
 
-`Replay` 先读取当前死信代次。人工审核时应保存 `Lookup` 返回的 `Message.Generation`，将它传给 `ReplayAt` 或带延时的 `ReplayAfter`。仅匹配的死信可递增代次并重置次数，过期请求返回 `ErrConflict`。参见[重试和死信重放](../services/queue.md#重试和死信重放)。
+`Replay` 先读取当前死信代次。人工审核时应保存 `Lookup` 返回的 `Message.Generation`，将它传给 `ReplayAt` 或带延时的 `ReplayAfter`。仅匹配的死信可递增代次并重置次数，过期请求返回 `ErrConflict`。参见[重试和死信重放](../../services/queue.md#重试和死信重放)。
 
 ### 投递和重放
 
@@ -164,7 +164,7 @@ type Stats struct
 | `Store.Wrap` | 一个逻辑订阅者处理本库任务。用传入的 `*sql.Tx` 写业务数据，成功返回后由框架连同回执提交。信封不符返回 `ErrMismatch`，旧代次的匹配消息不会再次执行业务。 |
 | `Store.DeadLetter`、`Store.Replay` | 前者持久化终止失败。后者只接受 `dead` 或 `exhausted`，重置计数并递增代次，否则返回 `ErrNotReplayable`。耗尽次数只停止自动发送，迟到的有效消息仍可完成。 |
 
-外部生产者没有本地任务行时，先用 `InboxSchema` 建表，再用 `Store.Inbox` 包装处理器。各副本共用订阅名，按订阅名和消息 ID 去重，各代次共用回执。保留回执直到重投及重放窗口结束。同库事务只能保护本地写入，调用支付接口仍需独立的幂等键。参见[事务 Outbox 示例](../services/queue.md#用事务-outbox-补发通知)。
+外部生产者没有本地任务行时，先用 `InboxSchema` 建表，再用 `Store.Inbox` 包装处理器。各副本共用订阅名，按订阅名和消息 ID 去重，各代次共用回执。保留回执直到重投及重放窗口结束。同库事务只能保护本地写入，调用支付接口仍需独立的幂等键。参见[事务 Outbox 示例](../../services/queue.md#用事务-outbox-补发通知)。
 
 ~~~text
 var ErrMismatch error
@@ -197,7 +197,7 @@ type Store struct
 
 `github.com/hyperf/hf/async` · [源码](https://github.com/hyperf/hf/tree/main/async)
 
-这个订单互通示例只接受 `order.changed` v1 的完整快照，依赖固定的订单表和 Redis 键前缀。原生 PHP 序列化任务须使用独立通道。一般业务可参考[异步队列](../services/queue.md)。
+这个订单互通示例只接受 `order.changed` v1 的完整快照，依赖固定的订单表和 Redis 键前缀。原生 PHP 序列化任务须使用独立通道。一般业务可参考[异步队列](../../services/queue.md)。
 
 `Decode` 校验事件字段，例如订单 42 第 3 版的 `event_id` 必须为 `order:42:3`。`Token` 生成投递标识。`Relay` 从发件表投递，常规调用跳过已发布项，`repair` 可补发尚未登记回执的事件。`Apply` 在同一事务中核对原始数据、登记回执并更新投影。重复事件返回 `duplicate`，旧版本返回 `stale`，都不会覆盖较新的投影。
 

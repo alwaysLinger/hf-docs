@@ -1,6 +1,6 @@
 # 资源、模板与接口描述
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`resource`](#resource) · [`view`](#view) · [`viewengine`](#viewengine) · [`swagger`](#swagger) · [`graphql`](#graphql) · [`httpclient`](#httpclient)
 
@@ -75,7 +75,7 @@ func Blade(files map[string]string) (*view.Renderer, error)
 
 每项操作需要唯一的 `ID`、带前导斜杠的路径和至少一个带说明的响应。路径参数独占一段且不能重名。`/orders/{id}` 与 `/orders/{number}` 形状相同，不能当作两条不同路径。HEAD、1xx、204 和 304 响应不能声明 JSON 正文。
 
-`Schema{}` 表示不限制 JSON 值。数组须指定 `Items`，对象的 `Required` 只能引用已声明的属性，属性名不能在必填列表内重复。参见[核对路由和 OpenAPI 文档](../web/routing.md#核对路由和-openapi-文档)。
+`Schema{}` 表示不限制 JSON 值。数组须指定 `Items`，对象的 `Required` 只能引用已声明的属性，属性名不能在必填列表内重复。参见[核对路由和 OpenAPI 文档](../../web/routing.md#核对路由和-openapi-文档)。
 
 ~~~text
 func Generate(service string, version string, ops ...Operation) ([]byte, error)

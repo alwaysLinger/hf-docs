@@ -1,6 +1,6 @@
 # 数据库与事务
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`components/database`](#componentsdatabase) · [`database`](#database) · [`data`](#data) · [`poolguard`](#poolguard)
 
@@ -12,7 +12,7 @@
 
 `ConfigProvider` 提供基础配置，每池默认最多打开 16 个连接、保留 4 个空闲连接，连接寿命 3 分钟，空闲超时为 0。`HFConfigTemplate` 仅包含可公开编辑的池参数。`ConnectionDefaults` 另行提供多地址和超时配置。`PoolOptions` 可把 `ConnectionOptions` 中的 DSN、池参数转换为旧版 `Options`。
 
-[配置读写池](../data/database.md#配置读写池和建连回退)时，`WriteAddrs` 中的逗号分隔同一写池的候选地址，`ReadAddrs` 中的逗号分隔不同读池。同一读池内用竖线分隔候选地址，例如 `round_robin(a:3306|b:3306)` 按新建物理连接轮换首选地址。节点切换仅发生在建连期间，组件不会重放 SQL 或事务。
+[配置读写池](../../data/database.md#配置读写池和建连回退)时，`WriteAddrs` 中的逗号分隔同一写池的候选地址，`ReadAddrs` 中的逗号分隔不同读池。同一读池内用竖线分隔候选地址，例如 `round_robin(a:3306|b:3306)` 按新建物理连接轮换首选地址。节点切换仅发生在建连期间，组件不会重放 SQL 或事务。
 
 建连、读取、写入超时依次优先采用对应的非空配置、DSN 显式值、默认值（2 秒、5 秒、5 秒）。填 `0s` 可关闭相应驱动超时。因网络等原因用尽候选地址会返回 `ErrConnect`，配置错误或认证失败应单独处理。
 
@@ -62,7 +62,7 @@ type Options struct
 | `Insert`、`InsertAffected` | 单独传入主键。`Insert` 只返回错误，`InsertAffected` 还返回驱动报告的插入行数。若冲突策略忽略了本次插入，结果可能是 `0, nil`。要确认新建成功，应同时检查错误和行数。 |
 | `Update`、`Delete` | 主键单独传入。`Update` 会写入所有非主键列，含零值。`Delete` 物理删除。两者都返回驱动报告的受影响行数。 |
 | `Diff`、`UpdateColumns` | 前者比较两份独立快照转换后的 SQL 值，返回变更列。后者按映射顺序更新非空的非主键列集合，不触发 ORM 事件。 |
-| `UpdateColumnsWhere` | 在同一条 UPDATE 中同时检查主键和至少一个 `Where` 或 `WhereIn` 条件。调用方提供版本条件和新版本值。例如要求当前版本为 8，写入 `enabled=false` 和版本 9。若未递增版本，同值写入也可能返回 0 行。参见[带条件的局部更新](../data/database.md#带条件的局部更新)。 |
+| `UpdateColumnsWhere` | 在同一条 UPDATE 中同时检查主键和至少一个 `Where` 或 `WhereIn` 条件。调用方提供版本条件和新版本值。例如要求当前版本为 8，写入 `enabled=false` 和版本 9。若未递增版本，同值写入也可能返回 0 行。参见[带条件的局部更新](../../data/database.md#带条件的局部更新)。 |
 
 从零值 `Query{}` 开始，保留每次调用返回的新查询。多个条件用 AND 连接。`Where` 支持 `=`、`!=`、`<`、`<=`、`>` 和 `>=`，与 `nil` 比较时只接受等于和不等于。`WhereIn` 不传候选值时不匹配任何行。`WhereInQuery` 选择子查询中的一列，不接受子查询排序或分页。`Join` 和 `LeftJoin` 按列相等连接同方言的数据源，仍只返回主表映射的列。可先用 `SelectSQL` 查看 SQL 和参数，不执行查询。
 
@@ -71,16 +71,16 @@ type Options struct
 | `List`、`Paginate` | 默认按主键升序最多返回 100 行。`OrderBy` 指定排序列，`Page(limit, offset)` 限制每页 1～1000 行，偏移量从 0 开始。`Paginate` 先取总数再取当页，要求结果一致时使用快照事务。 |
 | `Count`、`Aggregate` | 对排序和分页前的全部匹配行计算。支持 COUNT、SUM、AVG、MIN、MAX。除 COUNT 外，空集结果应使用可接收 NULL 的目标。 |
 | `Source.GroupKeysSQL` | 生成分组查询，可附带每组数量。仅支持单表 `Where`、`WhereIn` 筛选，不加默认行数限制。 |
-| [`CursorPage`](../data/database.md#双向游标分页) | 读取 1～1000 行，布尔结果表示请求方向上是否还有数据。下一页传末行边界，上一页传首行边界并设 `before=true`。边界行本身不返回。按主键排序只需 `Key`，按其他列排序还须提供非空的 `Value`。查询会自动排除排序值为 NULL 的行。不接受连接或偏移分页。 |
-| [`ChunkByID`](../data/database.md#按主键分批处理) | 单表按主键升序遍历，每批 1～1000 行，仅接受 `Where` 和 `WhereIn` 筛选。进入回调前已保存下一批边界，可以删除处理过的行，遍历中应保持主键不变。回调返回 `false, nil` 提前停止，报错则中止。 |
+| [`CursorPage`](../../data/database.md#双向游标分页) | 读取 1～1000 行，布尔结果表示请求方向上是否还有数据。下一页传末行边界，上一页传首行边界并设 `before=true`。边界行本身不返回。按主键排序只需 `Key`，按其他列排序还须提供非空的 `Value`。查询会自动排除排序值为 NULL 的行。不接受连接或偏移分页。 |
+| [`ChunkByID`](../../data/database.md#按主键分批处理) | 单表按主键升序遍历，每批 1～1000 行，仅接受 `Where` 和 `WhereIn` 筛选。进入回调前已保存下一批边界，可以删除处理过的行，遍历中应保持主键不变。回调返回 `false, nil` 提前停止，报错则中止。 |
 
 `ConfigurePool` 在修改连接池前检查 `MaxOpen >= 1`、`0 <= MaxIdle <= MaxOpen` 和非负的连接寿命、空闲时限。两个时限填零表示禁用相应的过期策略。`New` 借用一个连接池，`Database.Within` 复用 `data.Within` 的事务语义。`NewRouter` 则借用一个写池和可选的多个读池。池的关闭由调用方负责。
 
 每个请求创建一个 `Router.Session()`，在读池间轮换分配，单个会话只供一个 goroutine 使用。`Primary` 取当前事务或写池，`Reader` 通常选定一个读池，无读池时使用写池。通过 `Session.Within` 写入后，提交成功或结果未知时，本会话后续查询都走写池。事务内、回主后及按 GTID 定位的会话，`BypassCache` 返回真。不要跨操作保存执行器。
 
-需要跨请求读到刚提交的结果时，在确认提交后调用 `MySQLPosition`，再把位置传给同一进程、同一个路由器的 `SessionAfterMySQL`。要求各连接池对应同一未过滤复制拓扑中的稳定节点并开启 GTID。创建会话时若副本落后则直接回主，探测失败则返回错误，不重放 SQL。详见 [MySQL GTID 检查](../data/database.md#用-mysql-gtid-检查副本是否追上主库)。
+需要跨请求读到刚提交的结果时，在确认提交后调用 `MySQLPosition`，再把位置传给同一进程、同一个路由器的 `SessionAfterMySQL`。要求各连接池对应同一未过滤复制拓扑中的稳定节点并开启 GTID。创建会话时若副本落后则直接回主，探测失败则返回错误，不重放 SQL。详见 [MySQL GTID 检查](../../data/database.md#用-mysql-gtid-检查副本是否追上主库)。
 
-[数据库迁移](../data/migrations.md)使用完整、按正版本号递增的可信计划。`Migrate` 和 `Rollback` 面向 MySQL，`MigrateFor`、`RollbackFor` 还支持 PostgreSQL 和 SQLite。前进时补齐未执行版本，回退时只撤销最后一个版本。`MigrationCommand` 以 `migrate status` 只读查询状态，`migrate` 和 `migrate rollback` 要求传入 `--confirm`。遇到 `ErrDirty` 先核对未完成的操作，`ErrDrift` 表示历史与计划不一致，`ErrIrreversible` 表示缺少回退语句，`ErrMigrationBusy` 表示未获得迁移锁。
+[数据库迁移](../../data/migrations.md)使用完整、按正版本号递增的可信计划。`Migrate` 和 `Rollback` 面向 MySQL，`MigrateFor`、`RollbackFor` 还支持 PostgreSQL 和 SQLite。前进时补齐未执行版本，回退时只撤销最后一个版本。`MigrationCommand` 以 `migrate status` 只读查询状态，`migrate` 和 `migrate rollback` 要求传入 `--confirm`。遇到 `ErrDirty` 先核对未完成的操作，`ErrDrift` 表示历史与计划不一致，`ErrIrreversible` 表示缺少回退语句，`ErrMigrationBusy` 表示未获得迁移锁。
 
 ### 仓储与查询
 
@@ -198,7 +198,7 @@ type Migration struct
 
 `github.com/hyperf/hf/data` · [源码](https://github.com/hyperf/hf/tree/main/data)
 
-用 `Within(ctx, db, fn)` 执行[显式事务](../data/database.md#显式事务)。回调收到的 `*Scope` 只供当前 goroutine 在回调内使用。通过它的 `ExecContext`、`QueryContext`、`QueryRowContext` 访问同一事务，及时关闭结果集，检查 `Scan` 和 `Rows.Err()` 的错误。要中止事务，须把错误返回给 `Within`。
+用 `Within(ctx, db, fn)` 执行[显式事务](../../data/database.md#显式事务)。回调收到的 `*Scope` 只供当前 goroutine 在回调内使用。通过它的 `ExecContext`、`QueryContext`、`QueryRowContext` 访问同一事务，及时关闭结果集，检查 `Scan` 和 `Rows.Err()` 的错误。要中止事务，须把错误返回给 `Within`。
 
 判断订单是否已经入账，先看 `Outcome.State`，再看 `Outcome.Err`。只有开始事务遇到 `driver.ErrBadConn` 时，框架才会额外尝试最多两次，不重放业务回调和提交。
 
@@ -209,7 +209,7 @@ type Migration struct
 | `Committed` | 已确认提交。若仍有错误，检查提交后回调。例如只补发失败的通知，避免再次扣款。 |
 | `Unknown` | 提交或回滚结果无法确认。先按业务唯一键到主库核对状态，再决定如何处理。 |
 
-`Nested` 建立保存点，SQL Server 用 `NestedSQLServer`。子回调返回错误时回滚到保存点，丢弃该层新增的提交后回调。保存点本身失败或检测到服务器已回滚整个事务时，即使上层忽略错误也不能继续提交。参见[区分局部回滚与事务失效](../data/database.md#区分局部回滚与事务失效)。
+`Nested` 建立保存点，SQL Server 用 `NestedSQLServer`。子回调返回错误时回滚到保存点，丢弃该层新增的提交后回调。保存点本身失败或检测到服务器已回滚整个事务时，即使上层忽略错误也不能继续提交。参见[区分局部回滚与事务失效](../../data/database.md#区分局部回滚与事务失效)。
 
 `AfterCommit` 按登记顺序执行，只有最外层明确提交成功才触发。框架先归还连接，再用脱离原请求取消信号的上下文执行回调，共享 3 秒超时。回调应主动检查上下文。某个回调返回错误或 panic 后，其余回调仍会执行，错误汇总在 `Outcome.Err` 中。
 

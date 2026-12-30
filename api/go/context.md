@@ -1,6 +1,6 @@
 # 上下文、事件与并行任务
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`invocation`](#invocation) · [`contextx`](#contextx) · [`event`](#event) · [`dag`](#dag) · [`pipeline`](#pipeline) · [`macroable`](#macroable)
 
@@ -12,7 +12,7 @@
 
 `Current` 返回最内层调用的元数据。`HTTP` 的名称是请求方法，`Command`、`RPC` 和 `Job` 分别记录命令名、RPC 方法名和消息名。仍能读到元数据时，调用也可能已取消，应另查 `ctx.Err()`。
 
-`Parallel` 要求正的并发上限。每个任务沿用调用信息，但拥有独立的 DI 作用域，默认不复制业务键。传入 `[]string{"tenant"}` 可让各任务取得提交时的租户快照。[订单与库存示例](../core/context.md#在并行任务中隔离实例)按任务传入顺序返回结果。任务出错、panic 或清理失败时会取消其他工作，等已启动的任务和清理都结束后，返回 `nil` 结果和合并的错误。不要把已关闭作用域中的资源作为结果返回。
+`Parallel` 要求正的并发上限。每个任务沿用调用信息，但拥有独立的 DI 作用域，默认不复制业务键。传入 `[]string{"tenant"}` 可让各任务取得提交时的租户快照。[订单与库存示例](../../core/context.md#在并行任务中隔离实例)按任务传入顺序返回结果。任务出错、panic 或清理失败时会取消其他工作，等已启动的任务和清理都结束后，返回 `nil` 结果和合并的错误。不要把已关闭作用域中的资源作为结果返回。
 
 ~~~text
 const Command Kind = "command"
@@ -40,7 +40,7 @@ type Kind string
 
 `GetOrSet` 复用已有非空值。并发查询缺失的键时，锁外的回调可能执行多次，只保留最先写入的非空结果。只应打开一次的资源交给 `di.Scoped` 管理。
 
-复制时尤其要留意[未指定键的含义](../core/context.md#共享还是复制)。`Fork(parent)` 创建空数据区，`Fork(parent, "tenant")` 只复制租户。`Copy(dst, src)` 默认用全部源数据替换目标数据，源没有数据区时目标保持原样。两者都只做浅拷贝，指针指向的对象和切片底层数组仍可能共享。
+复制时尤其要留意[未指定键的含义](../../core/context.md#共享还是复制)。`Fork(parent)` 创建空数据区，`Fork(parent, "tenant")` 只复制租户。`Copy(dst, src)` 默认用全部源数据替换目标数据，源没有数据区时目标保持原样。两者都只做浅拷贝，指针指向的对象和切片底层数组仍可能共享。
 
 ~~~text
 var ErrNoScope error
@@ -63,7 +63,7 @@ func Set(ctx context.Context, key string, value any) error
 
 `On` 注册监听器，优先级高的先执行，同级按注册顺序执行。`Dispatch` 同步调用，首个错误会中断分发。负载实现 `Stoppable` 时，每次监听器成功返回后才检查是否停止，因此预先设置了停止标记也会执行第一个监听器。分发器支持并发调用，监听器和共享负载需自行同步。
 
-[首次分发](../core/events.md#选择首次发布的时机)会固定该名称的监听器队列。之后普通 `On` 即使成功返回，也不能改变已固定的队列。装配时可用 `BeginBinding` 禁止提前分发，若注册涉及任一已固定队列，整次注册失败。一次只能进行一轮绑定，成功开始后务必调用返回的 `finish`，重复结束是安全的。
+[首次分发](../../core/events.md#选择首次发布的时机)会固定该名称的监听器队列。之后普通 `On` 即使成功返回，也不能改变已固定的队列。装配时可用 `BeginBinding` 禁止提前分发，若注册涉及任一已固定队列，整次注册失败。一次只能进行一轮绑定，成功开始后务必调用返回的 `finish`，重复结束是安全的。
 
 ~~~text
 func New() *Dispatcher

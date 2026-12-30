@@ -1,6 +1,6 @@
 # 集合与常用工具
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`collection`](#collection) · [`stringable`](#stringable) · [`carbon`](#carbon) · [`translation`](#translation) · [`constants`](#constants) · [`serializer`](#serializer) · [`snowflake`](#snowflake) · [`rpn`](#rpn)
 
@@ -8,7 +8,7 @@
 
 `github.com/hyperf/hf/collection` · [源码](https://github.com/hyperf/hf/tree/main/collection)
 
-处理一批查询结果时，`Filter` 按原顺序筛选并重新编号，`Map` 逐项转换。若要[按仓库整理发货明细](../core/collection.md)，对仓库依次为 `west, east, west` 的三行调用 `GroupBy`，第一组的 `Key` 为 `west`，`Items` 保留第 1、3 行。改用 `KeyBy` 时，同名键只保留最后一行，遍历顺序由 Go 的 map 决定。两者都要求键可比较。
+处理一批查询结果时，`Filter` 按原顺序筛选并重新编号，`Map` 逐项转换。若要[按仓库整理发货明细](../../core/collection.md)，对仓库依次为 `west, east, west` 的三行调用 `GroupBy`，第一组的 `Key` 为 `west`，`Items` 保留第 1、3 行。改用 `KeyBy` 时，同名键只保留最后一行，遍历顺序由 Go 的 map 决定。两者都要求键可比较。
 
 `Chunk` 把切片分成每批最多 `size` 个元素的独立切片，`size <= 0` 时返回空切片。所有操作都立即执行，结果容器是新建的，元素只做浅拷贝。回调应避免修改原数据。
 

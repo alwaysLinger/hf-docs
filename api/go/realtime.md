@@ -1,6 +1,6 @@
 # 实时连接
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`websocket`](#websocket) · [`socketio`](#socketio)
 

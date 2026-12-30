@@ -1,6 +1,6 @@
 # 服务发现与治理
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`discovery`](#discovery) · [`governance`](#governance)
 
@@ -21,7 +21,7 @@
 
 `Pool.Watch` 遇到刷新错误就返回。要自动恢复，使用对应客户端的 `Watch`，每个池只挂一个监听器。`Consul.Watch` 使用阻塞查询，客户端超时必须大于 `wait + wait/16`。`Nacos.Watch` 的轮询间隔至少 1 毫秒，连续失败时按 1、2、4、8 倍间隔退避。错误回调同步执行，需尽快返回。
 
-监听器就绪后才注册。直接调用 `Register`、`Deregister` 时自行安排生命周期和 Nacos 的 `Heartbeat`。用 `RegisterScoped` 可托管单个实例，`Serve` 则阻塞到取消或心跳失败。`RegisterGroup` 按顺序注册，失败时逆序撤回已成功的实例。各实例使用独占的注册键。`Registration.Done` 在清理结束后关闭，调用 `Close` 等待并读取结果，再复用实例 ID。参见[服务注册与下线](../services/discovery.md#注册中心配置与下线)。
+监听器就绪后才注册。直接调用 `Register`、`Deregister` 时自行安排生命周期和 Nacos 的 `Heartbeat`。用 `RegisterScoped` 可托管单个实例，`Serve` 则阻塞到取消或心跳失败。`RegisterGroup` 按顺序注册，失败时逆序撤回已成功的实例。各实例使用独占的注册键。`Registration.Done` 在清理结束后关闭，调用 `Close` 等待并读取结果，再复用实例 ID。参见[服务注册与下线](../../services/discovery.md#注册中心配置与下线)。
 
 ### 注册、注销与解析
 
@@ -116,7 +116,7 @@ type Pool struct
 
 `DoWithBackoff` 可按重试序号改变间隔。传 `nil` 使用固定的 `Backoff`，返回负间隔则停止重试。`ExponentialBackoff` 要求初始间隔大于零且不超过上限。例如初始 100 毫秒、上限 300 毫秒，前三次重试依次等 100、200、300 毫秒。
 
-`NewBreaker` 统计连续失败的逻辑调用。`NewWindowBreaker` 统计滑动窗口内的失败，中间的成功不会清空记录。`CountsFailure` 可以独立指定哪些错误计入熔断。冷却期结束只放行一个[半开探测](../services/governance.md#判断半开探测是否有效)，本地未发出请求时不能据此判定依赖已恢复。
+`NewBreaker` 统计连续失败的逻辑调用。`NewWindowBreaker` 统计滑动窗口内的失败，中间的成功不会清空记录。`CountsFailure` 可以独立指定哪些错误计入熔断。冷却期结束只放行一个[半开探测](../../services/governance.md#判断半开探测是否有效)，本地未发出请求时不能据此判定依赖已恢复。
 
 ~~~text
 var ErrLimited error

@@ -1,6 +1,6 @@
 # 切面与代码生成
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`aspect`](#aspect) · [`aop`](#aop) · [`weaving`](#weaving)
 
@@ -8,7 +8,7 @@
 
 `github.com/hyperf/hf/aspect` · [源码](https://github.com/hyperf/hf/tree/main/aspect)
 
-给显式的 `Method` 入口加环绕逻辑时，多个参数或结果可合并为结构体。调用方必须使用返回的入口，直接调用原函数会绕过切面。[显式调用链示例](../core/aop.md#显式声明一条调用链)展示了如何把入口绑定到接收者。
+给显式的 `Method` 入口加环绕逻辑时，多个参数或结果可合并为结构体。调用方必须使用返回的入口，直接调用原函数会绕过切面。[显式调用链示例](../../core/aop.md#显式声明一条调用链)展示了如何把入口绑定到接收者。
 
 | 调用 | 执行方式 |
 | --- | --- |
@@ -55,7 +55,7 @@ type Rule[In any, Out any] struct
 | 查看或修改返回值 | `Result` 和 `SetResult` 按从 0 开始的序号访问业务结果，末尾的错误不占序号。单值可用 `Value` 和 `SetValue`。写入时槽位缺失或类型不符会返回 `ErrBinding`。 |
 | 处理错误 | `Error` 读取下游或显式设置的错误，`SetError` 覆盖，`ClearError` 清除。切面显式返回的非空错误优先。成功返回前缺少业务结果会触发 `ErrMissingResult`。 |
 
-生成代码通过 `Input`、`Output` 和 `Ann` 构造 `Slot`。根据目标是否带上下文、切面是否返回错误，选择 `Invoke`、`InvokeContext`、`InvokeVoid` 或 `InvokeContextVoid`。`Gate.Enter` 至多成功一次，`Close` 禁止后续委托。`PointFrame` 只能用一次，不要池化复用。切面结束后继续委托或写入会返回 `ErrExpired`。完整代码见[编译期 AOP 示例](../core/aop-examples.md)。
+生成代码通过 `Input`、`Output` 和 `Ann` 构造 `Slot`。根据目标是否带上下文、切面是否返回错误，选择 `Invoke`、`InvokeContext`、`InvokeVoid` 或 `InvokeContextVoid`。`Gate.Enter` 至多成功一次，`Close` 禁止后续委托。`PointFrame` 只能用一次，不要池化复用。切面结束后继续委托或写入会返回 `ErrExpired`。完整代码见[编译期 AOP 示例](../../core/aop-examples.md)。
 
 ### 声明切面与注解
 
@@ -158,7 +158,7 @@ type Slot struct
 
 `Inspect` 需要同一构建环境下 `go list` 给出的当前包 `GoFiles` 文件名列表。它在内存中核对拟生成的包装，`Bindings` 按执行顺序记录目标、切面、优先级和私有方法的位置。`State` 为 `none` 表示没有声明或产物，`current` 表示一致，`missing` 表示缺失，`stale` 表示内容过期或文件未参与本次构建，`orphan` 表示只剩产物。
 
-`CheckComponent` 在宿主模块 `root` 解析依赖，核对组件目录 `dir` 的包装与传入的活动文件。它不会写入依赖目录，缺失或过期时应回组件仓库重新生成。另见[检查切面与包装文件](../core/aop.md#检查切面与包装文件)。
+`CheckComponent` 在宿主模块 `root` 解析依赖，核对组件目录 `dir` 的包装与传入的活动文件。它不会写入依赖目录，缺失或过期时应回组件仓库重新生成。另见[检查切面与包装文件](../../core/aop.md#检查切面与包装文件)。
 
 ~~~text
 func CheckComponent(root string, dir string, files []string) error

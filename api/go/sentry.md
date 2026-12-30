@@ -1,6 +1,6 @@
 # Sentry 异常上报
 
-[API 索引](README.md) · [开发手册](../README.md)
+[API 索引](README.md) · [开发手册](../../README.md)
 
 [`sentry`](#sentry) · [`components/sentry`](#componentssentry)
 
@@ -18,7 +18,7 @@
 | 日志和指标 | `Log` 传固定事件名。`Count` 记录非负增量，`Gauge` 记录瞬时值，`Distribution` 每次提交一个样本。 |
 | 排查丢弃 | `Stats` 只统计已确认和已丢弃的信封，排队中的不在其中。`DropStats` 按原因细分。`Shutdown` 等待发送，超过期限时取消发送并丢弃余下内容。 |
 
-参见 [Sentry 配置、数据与故障边界](../services/sentry.md)。
+参见 [Sentry 配置、数据与故障边界](../../services/sentry.md)。
 
 ### 应用集成
 

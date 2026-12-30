@@ -1,20 +1,20 @@
 # HF Go API 参考手册
 
-用包名或标识符查找声明，按调用场景核对参数、返回值和错误处理。第一次编写 HF 应用，可以先[创建一个服务](../quick-start/overview.md)。如果你要描述自己的 HTTP 接口，请看 [OpenAPI 文档生成](contracts.md#swagger)。
+用包名或标识符查找声明，按调用场景核对参数、返回值和错误处理。第一次编写 HF 应用，可以先[创建一个服务](../../quick-start/overview.md)。如果你要描述自己的 HTTP 接口，请看 [OpenAPI 文档生成](contracts.md#swagger)。
 
 | 我想确认 | 从这里查 |
 | --- | --- |
-| PATCH 传入 `false` 时如何与省略字段区分 | [`web.Optional.Get`](http.md#请求绑定和上传) · [请求示例](../web/request.md#用-patch-区分省略和零值) |
-| 如何分批导出记录，回调出错后会怎样 | [`database.Repository.ChunkByID`](database.md#仓储与查询) · [导出示例](../data/database.md#按主键分批处理) |
-| 事务返回了错误，是否还能重试扣款 | [`data.Outcome` 和 `Scope`](database.md#data) · [显式事务](../data/database.md#显式事务) |
-| 如何处理已提交但还没发出的通知 | [`queue/outbox.Store`](queue.md#queueoutbox) · [补发示例](../services/queue.md#用事务-outbox-补发通知) |
+| PATCH 传入 `false` 时如何与省略字段区分 | [`web.Optional.Get`](http.md#请求绑定和上传) · [请求示例](../../web/request.md#用-patch-区分省略和零值) |
+| 如何分批导出记录，回调出错后会怎样 | [`database.Repository.ChunkByID`](database.md#仓储与查询) · [导出示例](../../data/database.md#按主键分批处理) |
+| 事务返回了错误，是否还能重试扣款 | [`data.Outcome` 和 `Scope`](database.md#data) · [显式事务](../../data/database.md#显式事务) |
+| 如何处理已提交但还没发出的通知 | [`queue/outbox.Store`](queue.md#queueoutbox) · [补发示例](../../services/queue.md#用事务-outbox-补发通知) |
 | RPC 重试时能否换一个节点 | [`discovery.Pool`](discovery.md#节点选择与故障处理) · [客户端与回包](rpc.md#客户端与回包) |
 
 ## 确认应用实际使用的版本
 
 本页对应 [HF ac58b69 的公开声明](https://github.com/hyperf/hf/blob/ac58b6952fe4dd9f521299d0a6af00a632130fbd/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
-在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../quick-start/install.md)，不要仅凭 CLI 版本判断。
+在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
 ~~~sh
 go list -m github.com/hyperf/hf
@@ -36,7 +36,7 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | `{"enabled":false}` | `false, true` | 明确写入 `false` |
 | `{"enabled":true}` | `true, true` | 明确写入 `true` |
 
-公开声明包括应用骨架、组件装配与生成代码使用的接口。可导入某个包不代表已配置对应服务，部署前还要核对[支持范围](../core/support.md)。
+公开声明包括应用骨架、组件装配与生成代码使用的接口。可导入某个包不代表已配置对应服务，部署前还要核对[支持范围](../../core/support.md)。
 
 ## 按包名查找
 
@@ -123,4 +123,4 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`web`](http.md#web) | 注册路由、绑定输入、鉴权、上传与响应 | HTTP 服务与校验 |
 | [`websocket`](realtime.md#websocket) | 建立 WebSocket 连接、定向推送和重连 | 实时连接 |
 
-[返回开发手册](../README.md)
+[返回开发手册](../../README.md)
