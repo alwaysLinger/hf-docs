@@ -1,0 +1,126 @@
+# HF Go API 参考手册
+
+用包名或标识符查找声明，按调用场景核对参数、返回值和错误处理。第一次编写 HF 应用，可以先[创建一个服务](../../quick-start/overview.md)。如果你要描述自己的 HTTP 接口，请看 [OpenAPI 文档生成](contracts.md#swagger)。
+
+| 我想确认 | 从这里查 |
+| --- | --- |
+| PATCH 传入 `false` 时如何与省略字段区分 | [`web.Optional.Get`](http.md#请求绑定和上传) · [请求示例](../../web/request.md#用-patch-区分省略和零值) |
+| 如何分批导出记录，回调出错后会怎样 | [`database.Repository.ChunkByID`](database.md#仓储与查询) · [导出示例](../../data/database.md#按主键分批处理) |
+| 事务返回了错误，是否还能重试扣款 | [`data.Outcome` 和 `Scope`](database.md#data) · [显式事务](../../data/database.md#显式事务) |
+| 如何处理已提交但还没发出的通知 | [`queue/outbox.Store`](queue.md#queueoutbox) · [补发示例](../../services/queue.md#用事务-outbox-补发通知) |
+| RPC 重试时能否换一个节点 | [`discovery.Pool`](discovery.md#节点选择与故障处理) · [客户端与回包](rpc.md#客户端与回包) |
+
+## 确认应用实际使用的版本
+
+本页对应 [HF 24b7ede 的公开声明](https://github.com/hyperf/hf/blob/24b7ede7188b5748c3e07cc7ff6f4b5801f5368e/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+
+在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
+
+~~~sh
+go list -m github.com/hyperf/hf
+go doc github.com/hyperf/hf/web.Optional
+go doc github.com/hyperf/hf/database.Repository.ChunkByID
+~~~
+
+在随附运行时的应用里，第一条命令可能显示 `github.com/hyperf/hf v0.0.0 => ./framework`，此时查到的是项目内的副本。`go doc` 会显示导出声明和已有的源码注释。若只看到签名，可在下面的包索引中查看调用条件和返回值的含义。
+
+## 如何读声明
+
+各页使用框架公开 API 快照的记法，便于逐项核对。`func (*Router).URL` 表示指针接收者的方法，`field Options.Routes` 表示公开字段，`embedded` 表示嵌入字段。`type … struct` 只列公开部分，字段按名称排序。`net/http.Request` 等限定名保留包路径，编写 Go 代码时需要导入该包并使用包名，例如 `http.Request`。
+
+例如，[`web.Optional[T]`](http.md#web) 的 `Get() (T, bool)` 返回字段值和存在标记。假设请求中只有一个可选布尔字段 `enabled`，绑定成功后可这样判断。
+
+| 请求 JSON | `enabled, present := input.Enabled.Get()` | 更新行为 |
+| --- | --- | --- |
+| `{}` | `false, false` | 跳过该列 |
+| `{"enabled":false}` | `false, true` | 明确写入 `false` |
+| `{"enabled":true}` | `true, true` | 明确写入 `true` |
+
+公开声明包括应用骨架、组件装配与生成代码使用的接口。可导入某个包不代表已配置对应服务，部署前还要核对[支持范围](../../core/support.md)。
+
+## 按包名查找
+
+下表按模块内的相对路径排列。根包为 `github.com/hyperf/hf`，其他包在其后加对应路径。点击包名进入调用说明，在该页搜索方法名可定位完整签名。
+
+| 包 | 主要用途 | 参考页 |
+| --- | --- | --- |
+| [`aop`](aop.md#aop) | 绑定目标、传递注解与控制调用 | 切面与代码生成 |
+| [`application`](application.md#application) | 启动 HTTP 服务、摘流与限时退出 | 应用与生命周期 |
+| [`aspect`](aop.md#aspect) | 组合强类型切面与调用链 | 切面与代码生成 |
+| [`async`](queue.md#async) | 处理 Redis 异步任务与租约 | 队列与可靠投递 |
+| [`cache`](cache.md#cache) | 缓存读写、提前刷新与租约 | 缓存与存储 |
+| [`carbon`](utilities.md#carbon) | 解析与计算日期时间 | 集合与常用工具 |
+| [`collection`](utilities.md#collection) | 转换、分组和筛选集合 | 集合与常用工具 |
+| [`components/database`](database.md#componentsdatabase) | 装配数据库连接和读写池 | 数据库与事务 |
+| [`components/queue`](brokers.md#componentsqueue) | 从应用配置装配队列驱动 | 消息代理 |
+| [`components/redis`](cache.md#componentsredis) | 装配单机或集群客户端 | 缓存与存储 |
+| [`components/sentry`](sentry.md#componentssentry) | 按配置启用上报组件 | Sentry 异常上报 |
+| [`config`](configuration.md#config) | 加载配置、合并来源和解码选项 | 配置与容器 |
+| [`configcenter`](configuration.md#configcenter) | 订阅配置、保留历史和处理冲突 | 配置与容器 |
+| [`constants`](utilities.md#constants) | 将业务码映射到翻译键 | 集合与常用工具 |
+| [`contextx`](context.md#contextx) | 存取、复制与隔离上下文值 | 上下文、事件与并行任务 |
+| [`dag`](context.md#dag) | 执行有向无环图中的任务 | 上下文、事件与并行任务 |
+| [`data`](database.md#data) | 显式事务、保存点与提交后回调 | 数据库与事务 |
+| [`database`](database.md#database) | 构造查询、分批处理、路由读写与迁移 | 数据库与事务 |
+| [`di`](configuration.md#di) | 绑定服务、延迟解析和作用域清理 | 配置与容器 |
+| [`discovery`](discovery.md#discovery) | 服务注册、节点解析与快照更新 | 服务发现与治理 |
+| [`elasticsearch`](orm.md#elasticsearch) | 调用搜索接口并检查批量写入结果 | ORM 与索引 |
+| [`event`](context.md#event) | 注册监听器和分发事件 | 上下文、事件与并行任务 |
+| [`filesystem`](cache.md#filesystem) | 管理文件和存储对象 | 缓存与存储 |
+| [`governance`](discovery.md#governance) | 限流、熔断与重试策略 | 服务发现与治理 |
+| [`graphql`](contracts.md#graphql) | 执行 GraphQL 请求并合并取数 | 资源、模板与接口描述 |
+| [`grpc`](rpc.md#grpc) | 接入 gRPC 调用与流式传输 | RPC 与传输协议 |
+| [`hf`](application.md#hf) | 创建应用与选择运行时版本 | 应用与生命周期 |
+| [`hftest`](testing.md#hftest) | 在内存中测试 HTTP 和命令入口 | 应用测试 |
+| [`hftest/factory`](testing.md#hftestfactory) | 准备单个或批量测试模型 | 应用测试 |
+| [`hftest/fake`](testing.md#hftestfake) | 核对 HTTP 请求、队列投递与事件 | 应用测试 |
+| [`httpclient`](contracts.md#httpclient) | 创建复用连接的 HTTP/2 客户端 | 资源、模板与接口描述 |
+| [`invocation`](context.md#invocation) | 管理调用范围和并行子任务 | 上下文、事件与并行任务 |
+| [`kernel`](application.md#kernel) | 装配应用、解析命令和管理生命周期 | 应用与生命周期 |
+| [`logger`](telemetry.md#logger) | 配置具名日志通道和字段脱敏 | 日志、指标与追踪 |
+| [`macroable`](context.md#macroable) | 注册和调用动态扩展 | 上下文、事件与并行任务 |
+| [`memory`](cache.md#memory) | 进程内计数与 Redis 共享计数 | 缓存与存储 |
+| [`modelcache`](cache.md#modelcache) | 缓存模型并补偿失效操作 | 缓存与存储 |
+| [`orm`](orm.md#orm) | 跟踪模型变更、批量加载关联与统计 | ORM 与索引 |
+| [`pipeline`](context.md#pipeline) | 串联处理步骤 | 上下文、事件与并行任务 |
+| [`poolguard`](database.md#poolguard) | 隔离数据库连接上的会话状态 | 数据库与事务 |
+| [`process`](application.md#process) | 管理子进程与退出信号 | 应用与生命周期 |
+| [`protocol`](rpc.md#protocol) | 读写长度帧与复用连接 | RPC 与传输协议 |
+| [`provider`](configuration.md#provider) | 配置提供器与组件注册 | 配置与容器 |
+| [`queue`](queue.md#queue) | 创建消息、注册处理器与控制重试 | 队列与可靠投递 |
+| [`queue/kafka`](brokers.md#queuekafka) | 按分区消费和移交 Kafka 消息 | 消息代理 |
+| [`queue/nats`](brokers.md#queuenats) | 使用 NATS JetStream 消费与确认 | 消息代理 |
+| [`queue/nsq`](brokers.md#queuensq) | 连接 NSQ 节点和发现服务 | 消息代理 |
+| [`queue/outbox`](queue.md#queueoutbox) | 同库投递、消费者回执与人工重放 | 队列与可靠投递 |
+| [`queue/rabbit`](brokers.md#queuerabbit) | 使用 RabbitMQ 队列或向交换机发布 | 消息代理 |
+| [`queue/redisstream`](brokers.md#queueredisstream) | 投递和接管 Redis Streams 消息 | 消息代理 |
+| [`queue/reliable`](queue.md#queuereliable) | 管理任务状态、租约和重试 | 队列与可靠投递 |
+| [`resource`](contracts.md#resource) | 投影业务对象与生成分页链接 | 资源、模板与接口描述 |
+| [`rpc`](rpc.md#rpc) | 处理 JSON-RPC、强类型调用与多路复用 | RPC 与传输协议 |
+| [`rpn`](utilities.md#rpn) | 求值十进制后缀表达式 | 集合与常用工具 |
+| [`schedule`](tasks.md#schedule) | 解析计划、补跑与多实例协调 | 定时任务与后台执行 |
+| [`scout`](orm.md#scout) | 将模型变更投影到搜索索引 | ORM 与索引 |
+| [`sentry`](sentry.md#sentry) | 发送异常、事务、日志和指标 | Sentry 异常上报 |
+| [`serializer`](utilities.md#serializer) | 编码和解码数据 | 集合与常用工具 |
+| [`session`](http.md#session) | 管理会话和 Cookie | HTTP 服务与校验 |
+| [`skills`](application.md#skills) | 读取内嵌的技能文件 | 应用与生命周期 |
+| [`snowflake`](utilities.md#snowflake) | 生成分布式 ID | 集合与常用工具 |
+| [`socketio`](realtime.md#socketio) | 处理 Socket.IO 命名空间、房间与 ACK | 实时连接 |
+| [`starter/catalog`](orm.md#startercatalog) | 管理示例商品目录与缓存 | ORM 与索引 |
+| [`starter/tasks`](tasks.md#startertasks) | 使用应用骨架中的任务组件 | 定时任务与后台执行 |
+| [`stringable`](utilities.md#stringable) | 处理字符串 | 集合与常用工具 |
+| [`swagger`](contracts.md#swagger) | 按服务生成 OpenAPI 文档 | 资源、模板与接口描述 |
+| [`task`](tasks.md#task) | 派发后台任务 | 定时任务与后台执行 |
+| [`telemetry`](telemetry.md#telemetry) | 关联请求、任务及异常，记录指标和追踪 | 日志、指标与追踪 |
+| [`telemetry/otel`](telemetry.md#telemetryotel) | 接入 OpenTelemetry SDK | 日志、指标与追踪 |
+| [`telemetry/otlp`](telemetry.md#telemetryotlp) | 通过 OTLP/HTTP 导出采样数据 | 日志、指标与追踪 |
+| [`translation`](utilities.md#translation) | 加载多语言词典和选择数量表达 | 集合与常用工具 |
+| [`validation`](http.md#validation) | 配置字段规则和读取校验错误 | HTTP 服务与校验 |
+| [`view`](contracts.md#view) | 编译并渲染 HTML 模板 | 资源、模板与接口描述 |
+| [`viewengine`](contracts.md#viewengine) | 转换 Blade 模板子集 | 资源、模板与接口描述 |
+| [`watcher`](application.md#watcher) | 监听文件变化并重启开发服务 | 应用与生命周期 |
+| [`weaving`](aop.md#weaving) | 生成和核对方法包装文件 | 切面与代码生成 |
+| [`web`](http.md#web) | 注册路由、绑定输入、鉴权、上传与响应 | HTTP 服务与校验 |
+| [`websocket`](realtime.md#websocket) | 建立 WebSocket 连接、定向推送和重连 | 实时连接 |
+
+[返回开发手册](../../README.md)

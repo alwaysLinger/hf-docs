@@ -10,6 +10,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 | 已有项目 | 从这里开始 |
 | --- | --- |
+| 按包名、类型或方法查接口 | [Go API 参考手册](api/go/README.md) · [按用途选包](#go-api-参考手册) |
 | 查命令、运行或调试应用 | [命令速查](quick-start/cli.md#命令速查) · [查看装配](quick-start/cli.md#查看命令与装配) · [自动重启](quick-start/cli.md#开发时自动重启) |
 | 测试异常路径 | [定位批次失败行](data/orm.md#在测试中批量创建商品) · [模拟出站请求](quick-start/testing.md#验证出站请求和通知) · [核对队列发布次数](services/queue.md#测试队列发布) |
 | 在独立应用里验证缓存、队列、限流、调度和 OpenAPI | [运行组件示例](quick-start/testing.md#运行组件示例) |
@@ -58,6 +59,32 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 上线前，先核对[单服务支持范围](core/support.md)和[构建与部署步骤](services/deployment.md)。用[离线查询](services/deployment.md#区分离线查询和部署预检)确认部署包里有哪些命令和路由，再通过部署预检检查运行环境。
 
 运行中可用[指标、日志与链路追踪](services/observability.md)定位慢请求和失败调用，按[任务追踪升级顺序](services/observability.md#升级和回退任务追踪)切换消费者，或接入 [Sentry](services/sentry.md) 收集异常和 HTTP 事务。
+
+## Go API 参考手册
+
+按[包名查找公开 API](api/go/README.md)，或从下表直接进入对应的参考页。各页列出声明、使用条件和失败时的处理方式。
+
+| 参考页 | 可以查到什么 |
+| --- | --- |
+| [应用与生命周期](api/go/application.md) | 创建项目、装配应用、启动服务和安排停机。 |
+| [配置与容器](api/go/configuration.md) | 区分配置加载、动态更新和依赖的有效期。 |
+| [上下文、事件与并行任务](api/go/context.md) | 传递请求状态、调度有关联的任务、组合处理步骤。 |
+| [切面与代码生成](api/go/aop.md) | 选择显式调用链、编译期绑定或生成包装方法。 |
+| [HTTP 服务与校验](api/go/http.md) | 组装路由、处理请求和验证输入。 |
+| [资源、模板与接口描述](api/go/contracts.md) | 控制输出字段、渲染页面、描述和调用 HTTP 接口。 |
+| [数据库与事务](api/go/database.md) | 配置连接池、按主键查询、控制写入条件与事务结果。 |
+| [ORM 与索引](api/go/orm.md) | 加载关联、跟踪写入结果和同步索引。 |
+| [缓存与存储](api/go/cache.md) | 选择 Redis 客户端、维护缓存一致性和管理存储资源。 |
+| [队列与可靠投递](api/go/queue.md) | 识别投递结果、处理失败、重放任务和核对事务回执。 |
+| [消息代理](api/go/brokers.md) | 根据确认、重试和接管语义选择消息驱动。 |
+| [RPC 与传输协议](api/go/rpc.md) | 实现跨服务调用、检查回包和控制连接退出。 |
+| [服务发现与治理](api/go/discovery.md) | 选择可用节点并控制故障影响范围。 |
+| [实时连接](api/go/realtime.md) | 管理连接、广播消息和处理断线。 |
+| [定时任务与后台执行](api/go/tasks.md) | 调度周期性作业和控制后台工作的执行。 |
+| [日志、指标与追踪](api/go/telemetry.md) | 记录业务操作并按需导出追踪数据。 |
+| [Sentry 异常上报](api/go/sentry.md) | 配置上报客户端、应用集成与关闭策略。 |
+| [应用测试](api/go/testing.md) | 测试真实入口并替换部分外部依赖。 |
+| [集合与常用工具](api/go/utilities.md) | 处理集合、文本、时间、数字和业务标识。 |
 
 ## 参与维护
 
