@@ -97,6 +97,8 @@ HF_CFG__COMPONENTS__MAILER__LIMIT=5 go run . mailer info
 
 在一个本地配置提供器上写 `//hyperf:config profile`，即可启用环境配置。可以同时指定优先级和挂载路径。每个应用只允许一处声明 `profile`，外部组件不能代为启用。未启用时，装配器只加载 Go 提供器的默认值，内核仍读取专用运行参数。
 
+使用自定义目录时，先[核对配置与密钥目录](../quick-start/cli.md#核对应用使用的配置目录)，再运行诊断和构建。
+
 配置按下表从上到下加载。默认目录为 `config/`，默认环境为 `local`，可用 `HF_CONFIG_DIR` 和 `HF_ENV` 分别指定。
 
 | 来源 | 生效规则 |

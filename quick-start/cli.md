@@ -348,6 +348,14 @@ HF_APP_VERSION=1.2.0 HF_APP_COMMIT=abc1234 hf build .
 //hf:example jobs status order-1
 ~~~
 
+## 核对应用使用的配置目录
+
+例如项目放在 `demo/`，设置 `HF_CONFIG_DIR=profiles` 后，在父目录执行 `hf doctor demo` 与进入项目执行 `hf doctor .` 都检查 `demo/profiles`。即使父目录下也有同名目录，选择仍然相同。`hf run` 和 `hf dev` 在项目根启动应用。直接执行二进制时，请从应用根启动，或改用绝对路径。`HF_SECRETS_DIR` 非空时必须为绝对路径。
+
+预览组件变更时，工具会排除默认的 `config/`、`secrets/`、自定义目录和它们指向的实际位置。如果配置或密钥目录覆盖项目根，预览会停止，请先改用独立子目录。一般的未登记符号链接仍不能带入预览副本。
+
+`hf build` 检查 Go 实际嵌入的文件，发现来自这些目录的输入时会拒绝构建。请将 `go:embed` 指向单独的静态资源目录。部署时才挂载的目录无需提前创建。这项检查无法识别手工复制到其他位置的密钥。
+
 ## 环境诊断与 JSON 输出
 
 在任意目录执行 `hf doctor --system`。它会查询当前目录实际选中的 Go 工具链和工作区，展示正在运行的 `hf` 的位置、构建版本与来源。这个检查无需 HF 项目，也不会装配应用或读取应用配置。
@@ -368,7 +376,7 @@ hf build --json demo
 | --- | --- |
 | `doctor --system` | `hf_path`、`hf_version`、`hf_module`、`hf_source` 和构建工具用的 `hf_go_version`。当前 Go 启动程序为 `go_path`，实际选中的版本和安装根目录为 `go_version`、`go_root`。两者可能来自不同的工具链。 |
 | `new`、`check` | 应用目录 `dir`、声明数 `declarations` 和构造函数数 `constructors` |
-| `doctor` | 同 `check`，另含 `hf_version`、框架版本或来源 `framework`、是否检查了配置文件 `profile_checked`。运行环境检查也必须通过。 |
+| `doctor` | 同 `check`，另含 `hf_version`、框架版本或来源 `framework`、是否检查了配置文件 `profile_checked`。检查配置时，`profile_source` 区分默认目录 `default`、项目相对路径 `project_relative` 和绝对路径 `absolute`。运行环境检查也必须通过。 |
 | `build` | 发布目录 `dir` 和 `app` 的 `sha256`，可与同目录的 `SHA256SUMS` 核对 |
 
 系统诊断中的 `workspace` 是有效的 `go.work` 路径、显式关闭的 `off` 或未发现工作区的 `none`。`hf_source` 根据工具的 Go 构建信息区分 `module`、`source`、`replacement` 和 `unknown`，无法据此验证发行签名。报告包含本机路径，分享前可先隐去个人目录。
