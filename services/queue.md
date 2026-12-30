@@ -253,8 +253,22 @@ func refundHandler(db *sql.DB) queue.Handler {
 ### 处理异常和重放
 
 - 相同 ID 的消息内容与原记录不符时，`Wrap` 返回 `outbox.ErrMismatch`。应隔离并核查来源。业务主键与消息 ID 需要覆盖整个重试和人工重放周期。
-- 到达发送上限后，下次到期检查将任务标成 `exhausted`，同代迟到的有效投递仍可完成。核实业务结果、修复问题后，只有 `dead` 或 `exhausted` 能通过 `store.Replay(ctx, id)` 重放。重放递增代次并重置发送计数，旧代投递不能再更改新代任务。此处的状态在 MySQL，`jobs replay` 管理的是另一套 Redis 任务。
+- 到达发送上限后，下次到期检查将任务标成 `exhausted`，同代迟到的有效投递仍可完成。核实业务结果、修复问题后，只有 `dead` 或 `exhausted` 的任务可以人工重放。涉及审批或交接时，请[按审批代次重放](#按审批代次重放-outbox-任务)。此处的状态在 MySQL，`jobs replay` 管理的是另一套 Redis 任务。
 - 回退应用前先停止写入并核对未完成的任务，保留待发记录和消费回执。邮件、支付和跨库写入仍需各自的幂等键与结果核对。多个逻辑订阅者可各自使用[外部消息回执](#为外部消息建立-mysql-事务回执)。
+
+### 按审批代次重放 Outbox 任务
+
+两名值班人员都查看了第 0 代死信。甲重放后，第 1 代又进入死信。此时乙若只按 ID 调用 `store.Replay(ctx, id)`，就会重置第 1 代的发送次数和失败次数。要让审批只对查看过的那一代有效，请使用 `outbox.Store.ReplayAt`。
+
+先在应用根目录运行 `GOWORK=off go doc github.com/hyperf/hf/queue/outbox.Store.ReplayAt`，确认当前运行时提供该方法。已按当前 `outbox.Schema` 建表的应用无需改表。
+
+1. 从 MySQL 主库读取任务的 `job_id`、`state`、`generation`、`sends` 和 `failed_attempts`，核对业务记录和外部操作。审批时保存任务 ID 和当时的代次，整个审批期内不要删除记录再复用 ID。
+2. 执行时用 `store := outbox.Store{DB: db}` 创建操作对象，调用 `store.ReplayAt(ctx, id, generation)`。传入审批时保存的 `uint64` 代次，不要用刚查到的新代次替换它。方法会在一次更新中核对 ID、代次和当前状态是否为 `dead` 或 `exhausted`。
+3. 返回 `nil` 表示该代任务已重置为 `pending`，代次加一，发送次数和失败次数归零，可由中继立即领取。同代并发操作最多一次成功。旧代投递和死信不能再更改新代任务。
+
+若 `errors.Is(err, outbox.ErrReplayConflict)` 成立，本次操作不会改变任务状态、发送次数、失败次数和下次发送时间。记录可能不存在、代次不符、已达代次上限或当前状态不允许重放。`done` 任务不能重放。回到第 1 步复查，需要重放时重新审批。上例中乙仍传入 0 会收到冲突，只有复查第 1 代并获批后才能推进到第 2 代。
+
+冲突也匹配 `outbox.ErrNotReplayable`，处理错误时先判断更具体的 `outbox.ErrReplayConflict`。数据库或上下文错误要另外处理，回执不明时先查主库。原有 `Replay(ctx, id)` 仍按 ID 操作，不能用来自动重试冲突。回退到旧运行时前，先停用依赖代次审批的操作入口并移除对新方法的调用。
 
 ## 幂等与停机
 
