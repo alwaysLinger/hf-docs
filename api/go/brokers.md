@@ -32,6 +32,8 @@ type Options struct
 
 `Consume` 从位置 `0` 创建缺失的组，优先尝试接管超时消息，再读取新消息。处理期间自动续租，超时或所有权转移时可通过 `errors.Is(err, redisstream.ErrLost)` 判断。此时旧消费者不能再确认消息。即使停机信号已到，处理器成功返回后驱动仍会尝试确认。
 
+`NewExclusiveWithCleanup` 适用于 Redis 7 及以上的专属流。它在领取任务前检查额外权限。正常退出时，仅当本消费者没有待确认项才注销。若退出清理失败，`Consume` 会同时保留消费错误和清理错误，收到取消信号后仍要检查其他原因。进程强退后的遗留需另行核对。
+
 普通驱动确认后保留流条目。仅当流专属于一个组且无需归档时才用 `NewExclusive`，确认成功且当时只有一个组时会删除条目。同组可有多个消费者，每个驱动只运行一个消费循环。先取消消费并等待返回，再调用 `Close`。参见 [Redis Streams 接管与切主](../../services/queue.md#redis-streams-接管与切主)。
 
 ~~~text
@@ -39,6 +41,7 @@ var ErrLost error
 
 func New(c Config) (*Driver, error)
 func NewExclusive(c Config) (*Driver, error)
+func NewExclusiveWithCleanup(c Config) (*Driver, error)
 
 type Config struct
     field Config.Client github.com/redis/go-redis/v9.UniversalClient

@@ -90,8 +90,9 @@ type Worker struct
 | 操作 | 返回值与边界 |
 | --- | --- |
 | `Publish`、`Dispatch` | 前者立即入队，后者接受非负整毫秒延时。新消息代次必须为零。记录仍在时，重复提交相同编码的信封不会改变原计划，同 ID 不同正文返回 `ErrConflict`。 |
+| `PublishIfNoResult` | 传入同一 Redis 槽内该 ID 的独立非空结果键。若已有字符串，返回原值和 `found=true`，不刷新期限、不入队。缺失检查和立即投递使用同一原子操作。先检查错误，再判断是否找到结果。 |
 | `Pump`、`Consume`、`Handle` | `Pump` 每批领取 1 至 1000 个候选任务，返回成功发布的票据数。`Consume` 只接收票据。`Handle` 按票据领取任务，已被替代的票据可直接确认。 |
-| `Run` | 用正数间隔定时发布并同时消费。任一端退出即取消另一端，等两端都返回后再由调用方关闭驱动和 Redis 客户端。 |
+| `Run` | 用正数间隔定时发布并同时消费。任一端退出即取消另一端，等两端都返回后再由调用方关闭驱动和 Redis 客户端。取消和清理失败并存时会保留失败原因。 |
 | `Lookup`、`Stats`、`Dead` | 未知任务及已过保留期的成功任务返回 `ErrNotFound`。`Due` 是 `Outstanding` 的子集，含已过期的租约。死信持续保留，按最早进入死信的顺序列出，每次 1 至 1000 条。 |
 
 `Attempts` 是总执行次数，范围为 1 至 10000。`cfg.WithHyperfRetries(2)` 返回新配置，允许首次加两次重试，未给延时列表时每次等 10 秒。`RetryDelays` 覆盖固定的 `Backoff`，用完后重复最后一项。首次入队时保存重试策略。`RetryAfter` 只可延长暂时失败的等待时间，无法绕过永久失败或次数限制。
@@ -128,6 +129,7 @@ type Queue struct
     func (*Queue).Handle(ctx context.Context, ticket queue.Message) error
     func (*Queue).Lookup(ctx context.Context, id string) (Record, error)
     func (*Queue).Publish(ctx context.Context, m queue.Message) error
+    func (*Queue).PublishIfNoResult(ctx context.Context, m queue.Message, resultKey string) (value string, found bool, err error)
     func (*Queue).Pump(ctx context.Context, limit int) (int, error)
     func (*Queue).Replay(ctx context.Context, id string) error
     func (*Queue).ReplayAfter(ctx context.Context, id string, generation uint64, delay time.Duration) error
