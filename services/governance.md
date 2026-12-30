@@ -38,9 +38,9 @@ func orderLimit(client *redis.Client) (web.Middleware, error) {
 2. 设置 `client.Timeout` 和 `client.Policy.Attempts`。例如总超时两秒，最多三次尝试。用 `governance.ExponentialBackoff(50*time.Millisecond, 200*time.Millisecond)` 构造退避函数。以上构造函数均需检查返回的错误。
 3. 在带有效请求元数据的上下文中调用 `client.CallWithPool(ctx, call, pool, backoff)`。仅对可安全重放的请求声明 `Idempotent`。首次失败后等 50 毫秒，第二次等 100 毫秒。传 nil 沿用固定退避，自定义函数接收从 1 开始的重试序号，返回负值停止。等待时间计入总超时。
 
-每次尝试独立选点。传输故障和 HTTP 502、503、504 可重试。协议错误、远端内部错误或超时也影响节点健康，但不会因此自动重试。调用方取消不计节点故障。节点和服务的计数均在进程内，前者按尝试计数，后者按最终结果计数。
+默认每次尝试独立选点。启用[幂等 RPC 重试换址](rpc.md#幂等-rpc-重试换址)后，重试优先选择与上次 URL 不同的节点。传输故障和 HTTP 502、503、504 可重试。协议错误、远端内部错误或超时也影响节点健康，但不会因此自动重试。调用方取消不计节点故障。节点和服务的计数均在进程内，前者按尝试计数，后者按最终结果计数。
 
-冷却结束后由下一次 `Acquire` 触发单次探测。使用 `CallWithPool` 或 [`rpc.InvokeWithPool`](rpc.md#强类型调用切换节点) 时客户端自动回报结果。自行调用 `Acquire` 时必须调用返回的回调，成功传 nil，放弃传 `context.Canceled`，依赖失败传错误。`Next` 跳过已摘除节点，无法触发恢复。空池或没有可选节点时返回 `discovery.ErrNoNodes`。非空列表达到[快照时限](discovery.md#限制旧地址的使用时间)时优先返回 `discovery.ErrStaleSnapshot`，不会发起探测。`Len` 包含暂时摘除和已过期的节点。
+冷却结束后，`Acquire` 或 `AcquireForRetry` 可触发单次探测。使用 `CallWithPool` 或 [`rpc.InvokeWithPool`](rpc.md#强类型调用切换节点) 时客户端自动回报结果。自行选址时，首次用 `pool.Acquire()`，重试用 `pool.AcquireForRetry(previousURL)` 传入同一次调用中上次选中的 URL。传空串或关闭换址时等同于 `Acquire()`。每次选址成功后必须调用返回的回调，成功传 nil，放弃传 `context.Canceled`，依赖失败传错误。`Next` 跳过已摘除节点，无法触发恢复。空池或没有可选节点时返回 `discovery.ErrNoNodes`。非空列表达到[快照时限](discovery.md#限制旧地址的使用时间)时优先返回 `discovery.ErrStaleSnapshot`，不会发起探测。`Len` 包含暂时摘除和已过期的节点。
 
 如果半开探测时没有可选节点，熔断器仍等待真实探测。退避期间调用方取消、下一次尝试被本地令牌桶拒绝或选址时发现快照过期，已发生的节点故障仍计入对应节点，默认不改变服务熔断状态。若自定义 `Policy.CountsFailure` 对 `discovery.ErrStaleSnapshot` 返回 `true`，熔断器会按失败处理。进程内 `Policy.Bucket` 会在首次和每次重试选点前扣减，耗尽时返回 `governance.ErrLimited`。
 

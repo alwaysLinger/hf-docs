@@ -157,6 +157,31 @@ func TestStockFailover(t *testing.T) {
 - 响应 ID 不匹配或结果字段类型不符合契约时，返回响应类型的零值和 `rpc.ErrProtocol`，默认计为依赖故障且不重试。普通业务错误保留 `*rpc.Error`，默认不会摘除节点。
 - 需要指数退避时，将最后一个参数换成已校验的 [退避函数](governance.md#rpc-失败后切换节点)。只需自定义选址时可继续使用 `rpc.Invoke`。升级旧应用的随附框架后再使用新增入口。
 
+### 幂等 RPC 重试换址
+
+A 已摘流但节点池尚未刷新时，权重较高的 A 可能连续收到两次请求。若要让库存查询优先重试其他节点，同时保留连续失败两次才隔离 A 的策略，建池时可启用以下选项。
+
+~~~go
+pool, err := discovery.NewResilient(2, time.Minute)
+if err != nil {
+	t.Fatal(err)
+}
+pool.SetPreferDifferentNodeOnRetry(true)
+~~~
+
+在上面的 `TestStockFailover` 中，用这段代码替换建池和紧随其后的错误检查。把 A 的权重从 3 改为 5，B 仍为 1。此时一次失败还不会隔离 A，因此删除最后检查 `pool.Next()` 的 `if` 块，保留库存断言。每次重跑测试都会创建新池。
+
+| 选项 | 两次尝试 | 结果 |
+| --- | --- | --- |
+| 默认关闭或传 `false` | A → A | 两次 HTTP 503，达到隔离阈值，库存断言失败 |
+| 传 `true` | A → B | A 只失败一次，B 返回库存 12，测试通过 |
+
+`client.CallWithPool` 和 `rpc.InvokeWithPool` 都会使用这个设置。第一次照常选址，重试时只避开本次调用上一次尝试的完整 URL。没有其他合格节点时，仍可重试原节点，但不能绕过隔离、探测限制或[快照时限](discovery.md#限制旧地址的使用时间)。新调用按正常权重选址，仍可能命中 A。传 `false` 可随时关闭偏好。
+
+换址不增加尝试次数，不改变请求 ID、总期限、退避和[限流与熔断规则](governance.md#rpc-失败后切换节点)。只给能安全重放的操作启用重试。业务方法也能返回 `-32002`，不能凭此错误码判断写入没有执行。
+
+要验证 Go 调用 PHP 的行为，按[本机联调](#在本机验证双向互通)准备环境，在框架源码根目录执行 `bash .github/checks/services/services-check.sh php`。查看 `TestHyperfTypedPool`。Go 客户端在已摘流的 A 返回 503 后改向 B 查询报价。B 使用 Swoole 和 PHP Hyperf 3.2.9 的 `DataFormatter` 返回响应。选址与重试由 Go 客户端完成。
+
 ## 超时与错误
 
 `rpc.Client.Next` 每次尝试都要返回可信的完整端点，可连接[动态节点池](discovery.md)。生成的 `rpc billing` 客户端默认只尝试一次，超时为 2 秒。`rpc.Invoke` 的最后一个参数表示操作是否幂等，只有能够安全重试时才传 `true`。重试次数通过 `client.Policy.Attempts` 设置，包含第一次尝试。多次尝试和退避共用同一个时间预算。
