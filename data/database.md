@@ -133,6 +133,61 @@ func insertProduct(ctx context.Context, db *sql.DB, p models.Product) data.Outco
 
 把缓存失效等操作注册到 `tx.AfterCommit`。多个回调按登记顺序运行，共用 3 秒上下文预算，单项失败后仍执行后续项。对必须可靠投递的任务，在同一事务内持久化待处理记录，不能只依赖进程内回调。
 
+## 带条件的局部更新
+
+当其他请求可能转移资源、软删除记录或更新版本时，用 `UpdateColumnsWhere` 在同一条 `UPDATE` 中检查主键和附加条件。先在应用根目录执行 `go doc github.com/hyperf/hf/database.Repository.UpdateColumnsWhere`，确认当前运行时支持该方法。
+
+下面的函数适用于另一个带版本号的资源表。仓储须映射主键 `id` 和列 `tenant_id`、`deleted_at`、`version`、`enabled`。版本列用非负的有符号 64 位整数。先完成资源和字段授权，从已认证身份取得租户，从客户端取得预期版本。在 `data.Within` 回调内传入事务和[已绑定的 PATCH 字段](../web/request.md#用-patch-区分省略和零值)，把函数错误返回给事务。
+
+~~~go
+package app
+
+import (
+    "context"
+    "errors"
+    "math"
+
+    "github.com/hyperf/hf/data"
+    "github.com/hyperf/hf/database"
+    "github.com/hyperf/hf/web"
+)
+
+var errConflict = errors.New("resource unavailable or version changed")
+
+func setEnabled[T any](ctx context.Context, tx *data.Scope, repo database.Repository[T],
+    id, tenant, version int64, enabled web.Optional[bool], notify data.Hook) error {
+    value, present := enabled.Get()
+    if !present {
+        return nil
+    }
+    if version < 0 || version == math.MaxInt64 {
+        return errors.New("invalid version")
+    }
+    where := database.Query{}.
+        Where("tenant_id", "=", tenant).
+        Where("deleted_at", "=", nil).
+        Where("version", "=", version)
+    changes := map[string]any{"enabled": value, "version": version + 1}
+    n, err := repo.UpdateColumnsWhere(ctx, tx, id, where, changes)
+    if err != nil {
+        return err
+    }
+    if n != 1 {
+        return errConflict
+    }
+    if notify != nil {
+        tx.AfterCommit(notify)
+    }
+    return nil
+}
+~~~
+
+假设租户 7 的记录尚未删除且版本为 3。提交 `{"enabled":false}` 并传入版本 3，成功后版本变为 4。再次使用版本 3、传入其他租户或记录已被软删除时，写入影响零行，函数返回冲突且不登记通知。省略 `enabled` 时不发出更新。已登记的通知只在最外层事务提交后执行，回滚时丢弃。
+
+- 只传入非空的单表 `Where` 或 `WhereIn` 条件。连接、排序、分页和子查询会被拒绝。修改集必须非空，按允许修改的列逐项构造。租户条件和新版本值由服务端决定。
+- 返回行数来自驱动。MySQL 默认报告实际改变的行数，同值更新和未匹配都可能返回 0。启用 `clientFoundRows=true` 后报告匹配行数。上例每次命中都会递增版本，所有写入方都要遵守同一版本约定。
+- `UpdateColumns` 仍只按主键定位。两种仓储方法都不触发 [ORM 事件](orm.md)，也不自动添加软删除条件。
+
 ## 连接池和读写分离
 
 内置 `database` 组件创建共享 `*sql.DB` 和 `*database.Router`，在应用退出时关闭连接池。建池不会自动验证连通性，可在需要时调用 `db.PingContext(ctx)`。自建连接池可用 `database.ConfigurePool` 设置 `MaxOpen`、`MaxIdle`、`Lifetime`、`IdleTimeout`，最大空闲连接数不得超过最大打开数。

@@ -193,7 +193,7 @@ func byCategory(ctx context.Context, db database.Executor, ids []uint64) (map[ui
 | 恢复 | restoring → saving → updating → updated → saved → restored | `orm.Restored` |
 | 查询 | 每条可见记录触发 retrieved | 无 |
 
-处理 [PATCH 输入](../web/request.md#用-patch-区分省略和零值)时，先在事务内检查租户、软删除状态和字段权限。将 `Get()` 返回的已传字段合并到独立副本，保留原快照。没有传入可修改字段时应提前结束。`UpdateDirty` 比较快照与副本，只写值有变化的列。若要按传入的列写入，即使值相同也写，可使用仓储的 `UpdateColumns`，但它只按主键定位，调用方须保证这些约束在写入时仍成立。
+处理 [PATCH 输入](../web/request.md#用-patch-区分省略和零值)时，先在事务内检查租户、软删除状态和字段权限。将 `Get()` 返回的已传字段合并到独立副本，保留原快照。没有传入可修改字段时应提前结束。`UpdateDirty` 比较快照与副本，只写值有变化的列。若要按传入的列写入，即使值相同也写，可使用仓储的 `UpdateColumns`。它只按主键定位。需要在写入时检查租户、软删除或版本时，用 [`UpdateColumnsWhere`](database.md#带条件的局部更新) 显式传入条件。两种仓储写入都不会触发模型事件。
 
 无变更的 `UpdateDirty` 仍会读取并检查行，通常只触发 saving、saved，不发送更新通知。直接调用仓储会绕过模型事件和软删除保护。依赖事件实现[缓存失效](cache.md)时，请统一写入入口。
 
