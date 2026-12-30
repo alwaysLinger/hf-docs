@@ -190,11 +190,27 @@ func insertProduct(ctx context.Context, db *sql.DB, p models.Product) data.Outco
 
 例如，提交时连接断开，服务器可能已经完成写入，只是客户端没有收到回执。此时框架不会调用提交钩子或重放事务。后续独立操作可以从连接池取得新连接。请保留原业务键，在确认包含该次提交的主库上核对金额、状态等字段。无法核实时返回待确认结果，不要换键再写。
 
-`*data.Scope` 仅供当前回调在单个 goroutine 内使用。要单独回滚一部分操作，用 `tx.Nested(ctx, fn)` 建立保存点，SQL Server 用 `tx.NestedSQLServer(ctx, fn)`。回滚到保存点也会撤销在其内部登记的提交回调。
+`*data.Scope` 仅供当前回调在单个 goroutine 内使用。查询时检查 `Scan` 和 `Rows.Err()`，把意外错误返回给事务。部分驱动直到读取结果时才报告错误，框架无法在返回 `*sql.Row` 或 `*sql.Rows` 时获知这些错误。
 
 用 `tx.AfterCommit` 登记[缓存失效](cache.md#在事务提交后删除旧值)等操作。回调按登记顺序运行，共用 3 秒的上下文时限，某个回调失败后仍会继续执行后面的回调。
 
 进程可能在提交后、执行回调前退出。需要可靠投递的任务，应把待发消息和业务变更写入同一笔 MySQL 事务，重启后再[用事务 Outbox 补发通知](../services/queue.md#用事务-outbox-补发通知)。
+
+### 区分局部回滚与事务失效
+
+内层写入失败时，先确认局部回滚成功，再决定是否继续外层事务。比如导入一批商品时，允许跳过编号重复的商品。用 `tx.Nested(ctx, fn)` 为单件商品建立保存点，SQL Server 用 `tx.NestedSQLServer(ctx, fn)`。在内层回调中返回写入错误，让框架先回滚这次操作并丢弃内层登记的提交回调，再由外层处理预期的冲突。
+
+| 发生的情况 | 外层如何处理 |
+| --- | --- |
+| MySQL 唯一键冲突 1062，或 SQLite `INSERT OR ABORT` 冲突，保存点已成功回滚且清理完成 | 可按业务规则跳过这件商品，继续处理下一件 |
+| 保存点建立、回滚或释放失败 | 返回错误，结束整笔事务。即使错误中还包含 1062，也不能当作已恢复的重复写入 |
+| `go-sql-driver/mysql` 在执行语句时返回死锁错误 1213，或 `mattn/go-sqlite3` 在 `INSERT OR ROLLBACK` 冲突后已恢复自动提交 | 原事务已结束，立即返回错误。其他驱动识别整笔回滚的能力可能不同 |
+
+MySQL 死锁识别随完整框架模块和带数据库组件的离线运行时提供。离线项目在创建时选择 `database`、`orm`、`cache` 或使用 `service` 预设。若项目只在业务代码中另行引入 MySQL 驱动，请先核对随附运行时是否包含 `framework/data/tx_mysql.go`。只升级 CLI 不会更新已有项目的运行时。
+
+事务失效后，即使外层忽略内层错误，原来的 `Scope` 也会拒绝后续查询、写入和嵌套操作。使用仍有效的上下文再次调用 `tx.QueryRowContext(...).Scan(...)` 会得到 `sql.ErrTxDone`。不要改用连接池补写商品或待发消息，否则这些写入会脱离原事务。
+
+最后检查 `Outcome.Err` 中的原始原因和 `Outcome.State`。确认回滚时为 `data.RolledBack`，回滚本身返回错误时为 `data.Unknown`。两种情况都不执行提交回调，也不会自动重放。验证时用独立连接核对商品和待发消息，不能仅凭后续操作返回的 `sql.ErrTxDone` 推断数据库结果。
 
 ## 带条件的局部更新
 
