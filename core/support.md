@@ -23,3 +23,11 @@
 | `cache` | [Redis 缓存](../data/cache.md)按键填充，模型可为待补偿键启用回主读取 | 漏登记失效或发生网络分区时不保证强一致性 | 失去租约后，续租或释放返回 `ErrLost`。并发删除或覆盖后拒绝写入旧的填充结果 |
 | `redis` | [Redis Streams](../services/queue.md)独占模式校验确认者，只有一个消费组时可在确认后删除消息 | 默认模式不自动删消息，多节点故障下仍可能丢失数据 | 多 Sentinel 切主后，非当前所有者确认会收到 `ErrLost`，消息保留。存在第二个消费组时也保留流条目 |
 | `async-queue` | [可靠队列](../services/queue.md)至少投递一次，租约超时后可恢复 | 外部操作可能重复执行 | 消费者退出后消息可能重投，尝试次数耗尽后进入死信队列。用稳定的业务键保证幂等 |
+
+## 核对框架源码的竞态检查结果
+
+自行构建 HF 时，在框架源码根目录对同一提交分别运行 `make workspace` 和 `make test`。前者使用 `go.work`，后者在 `GOWORK=off` 下检查主模块和各适配器，可能选中不同版本的依赖。仅运行 `make verify` 无法确认这些竞态测试已经执行。验证自己的应用时，按[应用测试指南](../quick-start/testing.md)操作。
+
+查看 `workspace` 和 `core` 的竞态摘要。`Top-level tests` 只统计顶层测试，`Required test outcomes` 还包含指定的必跑子例。例如 `TestRetryInterruption/quota` 验证重试配额不足时模拟调用只执行一次。即使父测试通过，必跑子例缺失、跳过、失败或重复执行也会让检查失败。若构建失败，先修复编译错误再重跑。
+
+真实服务的测试结果要在同一提交的 [HF CI](https://github.com/hyperf/hf/blob/main/.github/workflows/ci.yml) 专项中另行核对。手动选择 `services` 可检查服务治理，选择 `recovery` 可检查单服务故障恢复，`all` 包含两者。HF CI 的 `release` 任务只做检查，不会发布版本。
