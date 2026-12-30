@@ -136,6 +136,17 @@ func Size(_ context.Context, _ []string, files *di.Lazy[*os.File]) (string, erro
 
 表中的 `T` 是工厂的实际返回类型，例如 `*Request`。HTTP、命令、RPC 和任务处理函数可以直接接收该次调用的 `*Request`。共享服务只能持有其作用域工厂，使用时传入当前调用的上下文。参见[在并行任务中隔离实例](context.md)。
 
+## 区分共享与按次实例
+
+假设命令直接接收 `*Request`，只有一个 `//hyperf:provide scoped` 工厂返回这个类型。同一次命令中，直接注入的指针和 `*di.Scoped[*Request]` 的 `Get(ctx)` 返回同一对象。下次调用会重新执行工厂。HTTP、RPC 和任务处理函数也遵守这个规则。工厂应为每次调用分配独立的可变状态。
+
+如果再增加一个返回 `*Request` 的共享工厂，直接注入就有两种解释。`hf generate .` 会报 `ambiguous lifetime`，列出入口和两个工厂的位置。提高优先级无法消除这种歧义。请按使用意图修改入口。
+
+- 需要本次调用的实例时，将形参改为 `requests *di.Scoped[*Request]`，在处理函数内调用 `req, err := requests.Get(ctx)` 并处理错误。HTTP 使用 `r.Context()`。
+- 需要共享默认值时，给默认值定义独立的具名类型，例如 `type Defaults struct{ Region string }`，再注入 `*Defaults`。Go 类型别名仍指向原类型，不能用来区分两份注册。
+
+已有共享构造函数可以继续接收共享实例。修改后重新执行 `hf generate .` 和 `hf check .`，在同一 App 上连续调用两次，再并发调用，确认后一位用户读不到前一位用户的状态。
+
 自行托管应用时，可以在 `app, err := wired.Build()` 成功后用 `reader, err := di.Get[*storage.Reader](app.Container)` 取已注册的实例。手动获取要求类型键精确匹配。只通过方法集隐式匹配到的接口可以出现在注入参数中，但要直接按接口从容器获取，需要显式注册该接口键。处理完所有调用后由宿主关闭应用。
 
 ## 排查装配问题
