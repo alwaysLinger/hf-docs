@@ -176,11 +176,41 @@ pool.SetPreferDifferentNodeOnRetry(true)
 | 默认关闭或传 `false` | A → A | 两次 HTTP 503，达到隔离阈值，库存断言失败 |
 | 传 `true` | A → B | A 只失败一次，B 返回库存 12，测试通过 |
 
-`client.CallWithPool` 和 `rpc.InvokeWithPool` 都会使用这个设置。第一次照常选址，重试时只避开本次调用上一次尝试的完整 URL。没有其他合格节点时，仍可重试原节点，但不能绕过隔离、探测限制或[快照时限](discovery.md#限制旧地址的使用时间)。新调用按正常权重选址，仍可能命中 A。传 `false` 可随时关闭偏好。
+`client.CallWithPool` 和 `rpc.InvokeWithPool` 都会使用这个设置。单独开启此选项时，第一次照常选址，重试时只避让本次调用上一次尝试的完整 URL。没有其他合格节点时，仍可重试原节点，但不能绕过隔离、探测限制或[快照时限](discovery.md#限制旧地址的使用时间)。新调用按正常权重选址，仍可能命中 A。传 `false` 可随时关闭偏好。
 
 换址不增加尝试次数，不改变请求 ID、总期限、退避和[限流与熔断规则](governance.md#rpc-失败后切换节点)。只给能安全重放的操作启用重试。业务方法也能返回 `-32002`，不能凭此错误码判断写入没有执行。
 
 要验证 Go 调用 PHP 的行为，按[本机联调](#在本机验证双向互通)准备环境，在框架源码根目录执行 `bash .github/checks/services/services-check.sh php`。查看 `TestHyperfTypedPool`。Go 客户端在已摘流的 A 返回 503 后改向 B 查询报价。B 使用 Swoole 和 PHP Hyperf 3.2.9 的 `DataFormatter` 返回响应。选址与重试由 Go 客户端完成。
+
+### 重试优先未尝试的节点
+
+若 A 和 B 都返回 503，只避让上一次的地址可能让第三次尝试又回到 A。要让库存查询有机会到达健康的 C，可继续修改上节的 `TestStockFailover`。用下面的代码替换从 `b := httptest.NewServer(server)` 到 `pool.Replace` 错误检查结束的部分。
+
+~~~go
+b := httptest.NewServer(a.Config.Handler)
+defer b.Close()
+c := httptest.NewServer(server)
+defer c.Close()
+
+pool, err := discovery.NewResilient(2, time.Minute)
+if err != nil {
+	t.Fatal(err)
+}
+pool.SetPreferUntriedNodesOnRetry(true)
+if err := pool.Replace([]discovery.Node{
+	{URL: a.URL + "/rpc", Weight: 5},
+	{URL: b.URL + "/rpc", Weight: 1},
+	{URL: c.URL + "/rpc", Weight: 1},
+}); err != nil {
+	t.Fatal(err)
+}
+~~~
+
+将 `Attempts` 改为 3。若从最初的双节点示例开始修改，记得删除末尾检查 `pool.Next()` 的 `if` 块。执行 `go test -race -count=1 -v ./modules/app -run '^TestStockFailover$'`。按上面的入池顺序和默认平滑加权轮询，请求依次到达 A → B → C。A 和 B 各返回一次 503，C 返回库存 12。仅将开关那一行改为 `pool.SetPreferDifferentNodeOnRetry(true)` 再运行，预期为 A → B → A，最后一次仍返回 503，库存断言失败。
+
+`SetPreferUntriedNodesOnRetry` 默认关闭。开启后，`CallWithPool` 和 `InvokeWithPool` 重试时优先从当前可用或可探测的节点中选择本次调用还没试过的完整 URL。若都试过，先避让最后一次的 URL。仍无备选时按原有健康规则选址。不同 URL 可能指向同一个后端。该策略不保证遍历所有节点，也不提供写入去重。
+
+上节的 `TestHyperfTypedPool` 还会用权重为 9∶2∶1 的三个节点验证报价。两个已摘流的 Go 端点先后返回 503，第三次尝试到达 PHP Hyperf 端点。
 
 ## 超时与错误
 
