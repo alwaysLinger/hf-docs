@@ -2,7 +2,9 @@
 
 [开发手册](../README.md) · [命令行](cli.md) · [应用测试](testing.md)
 
-下面在一个最小应用中组合四个生成器，实现统计文本长度的 `POST /note` 接口。需要已安装的 `hf`、Go 和可用的本地端口。示例无需数据库或 Redis。
+给 `POST /note` 发送 `{"text":"  你好  "}`，接口应该返回 `{"characters":2}`。它先校验原始文本，再去掉两端的空白，最后按 Unicode 码点计数。如果只传空格，请求会在校验时被拒绝。
+
+用 `hf` 和 Go 在空目录里创建一个最小应用，确保本机端口 `19503` 可用。示例无需数据库或 Redis。
 
 ~~~sh
 hf new --preset minimal demo example.org/demo
@@ -13,32 +15,22 @@ hf make aspect note
 hf make listener note
 ~~~
 
-每条命令都可在名称后指定项目目录，例如在父目录执行 `hf make middleware note demo`。名称以小写英文字母开头，后面可用小写字母、数字和下划线，最长 63 个字符。避开 Go 关键字和项目保留名。不同类型可以同名，已有的目标目录不会被覆盖。
+四条 `hf make` 命令分别创建一个模块。每个模块的 `entry.go` 都可以直接编辑。按请求的处理顺序看，这四个模块各做一件事。
 
-| 源码目录 | 生成的能力 | 如何使用 |
-| --- | --- | --- |
-| `modules/middleware_note` | [中间件](../web/middleware.md) `Wrap` | 包装选定处理器，给正常返回的响应添加 `X-Content-Type-Options: nosniff`。不会自动修改全局中间件 |
-| `modules/request_note` | [请求校验](../core/validation.md) `Bind` | 接收最多 16 KiB 的 JSON 请求体，要求 `text` 非空白且为 1 至 128 个 Unicode 码点。不提供授权函数时拒绝访问 |
-| `modules/aspect_note` | [切面](../core/aop.md) `Normalize` | 调用生成的 `Service.Process`，在执行业务方法前去掉文本两端空白。只对显式声明的目标方法生效 |
-| `modules/listener_note` | [事件](../core/events.md) `Event` 和优先级为 10 的监听器 `Handle` | 装配时自动注册。每次发布新的事件指针，成功后从 `Characters` 读取码点数 |
+| 模块（在 `modules/` 下） | 处理逻辑 |
+| --- | --- |
+| [`middleware_note`](../web/middleware.md) | `Wrap` 包住处理函数。下游正常返回后才添加响应头 `X-Content-Type-Options: nosniff`，其他路由不受影响 |
+| [`request_note`](../core/validation.md) | `Bind` 接收最多 16 KiB 的 JSON 请求体。`text` 必须含有非空白字符，长度为 1 至 128 个 Unicode 码点。缺少授权函数时拒绝访问 |
+| [`aspect_note`](../core/aop.md) | 调用生成的 `Service.Process` 时，`Normalize` 先去掉两端空白，再执行业务方法。切面只作用于显式声明的目标 |
+| [`listener_note`](../core/events.md) | 装配时注册优先级为 10 的 `Handle`。每次发布一个新的 `*Event`，成功后从 `Characters` 读取码点数 |
 
-每个模块的 `entry.go` 可自由编辑。执行 `hf make` 时会自动生成装配和所需的方法包装。手工修改声明后运行 `hf generate .`，避免直接修改 `wired/` 或 `zz_hyperf_weave.gen.go`。
+`hf make` 会更新装配和所需的方法包装。手动修改声明后，运行 `hf generate .` 更新 `wired/` 和 `zz_hyperf_weave.gen.go`，不要手改这些生成文件。
 
-## 为已有函数生成切面
-
-`hf make aspect` 创建 weave 示例模块。已有普通函数或方法可用 `hf aop gen` 在目标包内生成切面和显式 Bind。以下命令使用[迁移后的 Reader](../core/aop-migration.md)。
-
-~~~sh
-hf aop gen --dry-run --kind around --name Audit ./modules/catalog Reader.ReadOne
-hf aop gen --kind around --name Audit ./modules/catalog Reader.ReadOne
-hf go test ./modules/catalog
-~~~
-
-编辑 `modules/catalog/aop_Audit_hook.go` 添加业务逻辑。重复生成同名符号会报错。默认模板 point 可读取连接点，before 用于前置处理，guard 需要目标以 error 结尾，around 通过强类型 next 调用下游。
+如果从项目外调用生成器，把项目目录写在名称后面，如 `hf make middleware note demo`。名称以小写英文字母开头，其余位置可用小写字母、数字和下划线，总长不超过 63 个字符。避开 Go 关键字和项目保留名。不同类型可以同名，已有目录不会被覆盖。
 
 ## 接入一条路由
 
-四个生成器都不会自动添加 HTTP 路由。在应用根目录新建 `modules/note/entry.go`，写入以下代码。示例只在本机演示公开接口。处理受限数据时，请把 `validation.Allow` 换成应用自己的授权函数。
+现在还没有 `/note` 路由。在应用根目录创建 `modules/note` 目录，把处理函数保存为 `modules/note/entry.go`。这里用 `validation.Allow` 公开本机演示接口。处理受限数据时，换成应用自己的授权函数。
 
 ~~~go
 package note
@@ -93,11 +85,27 @@ curl -i -H 'Content-Type: application/json' -d '{"text":"  你好  "}' http://12
 curl -i -H 'Content-Type: application/json' -d '{"text":"  "}' http://127.0.0.1:19503/note
 ~~~
 
-第一次返回状态码 200、响应头 `X-Content-Type-Options: nosniff` 和正文 `{"characters":2}`。第二次在请求校验时被拒绝，最小应用的 JSON 异常处理器返回 422，切面和监听器均不会执行。用 Ctrl+C 停止服务。
+第一次返回 200，响应头中有 `X-Content-Type-Options: nosniff`，正文为 `{"characters":2}`。第二次请求未通过校验，最小应用的 JSON 异常处理器返回 422。此时切面和监听器都没有执行。检查完后按 Ctrl+C 停止服务。
+
+## 为已有函数生成切面
+
+上例用 `hf make aspect` 创建了一个 weave 示例模块。如果要给已有的函数或方法添加编译期切面，可以用 `hf aop gen` 在目标包内创建切面和显式的 `Bind` 绑定。
+
+下面是独立示例。请切换到含有[迁移后的 Reader](../core/aop-migration.md) 的项目。先预览，再生成并运行测试。
+
+~~~sh
+hf aop gen --dry-run --kind around --name Audit ./modules/catalog Reader.ReadOne
+hf aop gen --kind around --name Audit ./modules/catalog Reader.ReadOne
+hf go test ./modules/catalog
+~~~
+
+编辑 `modules/catalog/aop_Audit_hook.go` 添加业务逻辑。上例使用 `around` 模板，通过强类型的 `next` 调用下游。只需要读取连接点时，用默认的 `point` 模板。只做前置处理可用 `before`。需要提前返回错误可用 `guard`，前提是目标的最后一个返回值为 `error`。重复生成同名符号会报错。
 
 ## 生成 PATCH 请求
 
-在应用根目录执行以下命令。先确认工具帮助列出 `--patch`，并且应用依赖提供 `web.Optional`。
+修改商品时，省略 `enabled` 表示保留原值，传 `false` 表示关闭。用 `--patch` 生成的请求类型可以区分这两种输入。
+
+在应用根目录先确认工具帮助列出了 `--patch`，应用依赖也提供 `web.Optional`，再执行生成命令。
 
 ~~~sh
 hf help make request
@@ -107,7 +115,15 @@ hf make request --patch product
 
 在父目录也可以执行 `hf make request --patch product demo`。若项目缺少 `web.Optional`，生成器会报错，保留原有依赖版本。升级 CLI 不会替换应用运行时。
 
-命令创建 `modules/request_product/entry.go`，其中的 `Bind` 使用 `web.Bind` 读取 JSON。三个字段均可省略。`enabled` 接受布尔值，`quota` 接受有符号 64 位整数，`remark` 接受最多 500 个 Unicode 码点的字符串或 `null`。未知键、重复键、类型错误以及前两个字段的 `null` 都会被拒绝。普通的 `hf make request product` 仍生成处理 `text` 的模板，两种模板共用目标目录，请选用其中一种。
+普通的 `hf make request product` 和带 `--patch` 的命令共用 `modules/request_product/` 目录，只能选一种。前者生成处理 `text` 的模板，后者在 `modules/request_product/entry.go` 里生成 `Bind` 函数，用 `web.Bind` 读取 JSON。
+
+三个字段都可省略。未知键、重复键和错误类型会被拒绝。只有 `remark` 允许显式传入 `null`。
+
+| 字段 | 接受的值 | 示例中的 `Get()` 结果 |
+| --- | --- | --- |
+| `enabled` | 布尔值 | 传 `false` 得到 `false, true` |
+| `quota` | 有符号 64 位整数 | 省略时得到 `0, false` |
+| `remark` | 最多 500 个 Unicode 码点的字符串或 `null` | 传 `null` 得到 `nil, true` |
 
 在应用根目录新建 `modules/request_product/entry_test.go` 验证授权与输入。此处仅在测试中使用 `validation.Allow`。
 
@@ -146,4 +162,6 @@ func TestProductPatch(t *testing.T) {
 }
 ~~~
 
-在应用根目录运行 `go test -v ./modules/request_product`，预期 `TestProductPatch` 通过。生成器不注册路由或写入数据库。在自己的处理器中调用 `request_product.Bind(r, authorize)`，先检查错误，再按字段权限与 `Get()` 的第二个返回值构造修改集。参见 [PATCH 绑定示例](../web/request.md#用-patch-区分省略和零值)和[带条件的局部更新](../data/database.md#带条件的局部更新)。
+在应用根目录运行 `go test -v ./modules/request_product`，预期 `TestProductPatch` 通过。
+
+生成器不注册路由，也不写入数据库。在自己的处理器中调用 `request_product.Bind(r, authorize)`，先检查错误，再按字段权限与 `Get()` 的第二个返回值构造修改集。参见 [PATCH 绑定示例](../web/request.md#用-patch-区分省略和零值)和[带条件的局部更新](../data/database.md#带条件的局部更新)。

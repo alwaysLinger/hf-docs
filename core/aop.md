@@ -2,21 +2,20 @@
 
 [开发手册](../README.md) · [依赖注入](di.md) · [调用上下文](context.md)
 
-切面把审计、参数规范化等横跨多个方法的逻辑放到业务方法外层。HF 提供两种织入方式，可以按目标逐步采用。
+多个方法都要记审计日志或清理输入时，可以把这段逻辑写成切面。切面决定是否继续调用下一层，也能在业务方法返回后处理结果。先看要增强的是新入口还是已有方法，再选织入方式。
 
-| 需求 | 声明与构建方式 |
-| --- | --- |
-| 保留原生 Go 测试和构建流程，或需要多次调用下游 | 使用 `aspect` 和 `//hyperf:weave`。运行 `hf generate .` 生成公开方法，提交对应包装文件 |
-| 直接增强已有函数或方法，按签名改参、读取注解或修改结果 | 使用 `aop`。通过 `hf go test`、`hf go run` 和 `hf build` 织入，每层最多委托一次 |
+| 适用场景 | 如何织入 | 测试与构建 |
+| --- | --- | --- |
+| 为私有实现[生成公开方法](#为一组方法添加审计)，或需要多次调用下游 | 使用 `aspect` 和 `//hyperf:weave`。运行 `hf generate .` 并提交生成的包装文件 | 继续用原生 Go 命令 |
+| [增强已有函数或方法](#为已有方法添加编译期切面)，按签名改参数、读取注解或修改结果 | 用 `aop` 声明绑定，编译时织入。每层最多调用一次下游 | 用 `hf go test`、`hf go run` 和 `hf build` |
 
-两个示例可以独立运行。
-
-- 生成公开方法时，从[为一组方法添加审计](#为一组方法添加审计)开始。
-- 保留已有方法时，直接看[编译期切面示例](#为已有方法添加编译期切面)、[调整切面行为](#调整编译期切面的行为)或[生成与排查](#生成预览与排查)。
+两个示例可以独立运行。已有编译期切面的项目可直接查阅[行为调整](#调整编译期切面的行为)和[生成与排查](#生成预览与排查)。
 
 ## 为一组方法添加审计
 
-在用 `hf new --preset minimal demo example.org/demo` 创建的应用中，新建 `modules/catalog/reader.go`。下面的 `ReadThrough` 调用同一实例的 `ReadOne`。两个入口都记录审计信息，只有 `ReadOne` 检查能否读取指定记录。
+`Reader` 提供两个读取入口。`ReadThrough` 会调用同一实例的 `ReadOne`。两个入口都要记录审计日志，只有 `ReadOne` 需要检查访问权限。
+
+用 `hf new --preset minimal demo example.org/demo` 创建应用，在 `demo/modules/catalog/reader.go` 中写入以下代码。
 
 ~~~go
 package catalog
@@ -82,7 +81,18 @@ go run . catalog read 42
 go run . catalog read private
 ~~~
 
-第一条业务命令输出 `item:42`。日志依次显示进入 `ReadThrough`、进入 `ReadOne`、退出 `ReadOne`、退出 `ReadThrough`。第二条命令报错 `denied` 并以非零状态退出。守卫没有调用 `next`，因此跳过了读取逻辑，两层审计的 `defer` 仍会执行。示例中的字符串检查仅用于演示短路。
+`catalog read 42` 输出 `item:42`，审计日志记录了两次进入和两次退出。可以沿着调用链看每个切面在哪里执行。
+
+~~~text
+ReadThrough  开始审计
+└─ ReadOne   开始审计
+   ├─ guard  检查 key
+   └─ readOne  仅在 guard 放行后读取
+   ReadOne   结束审计
+ReadThrough  结束审计
+~~~
+
+`catalog read private` 报错 `denied` 并以非零状态退出。这次 `guard` 没有调用 `next`，因此跳过了 `readOne`。两层审计的 `defer` 仍会执行。这里仅用字符串判断演示如何提前返回。
 
 `hf describe aspects` 会列出 `ReadOne`、`ReadThrough` 以及两条规则的声明和源码位置。要确认某个方法实际执行的切面及顺序，请检查生成的 `modules/catalog/zz_hyperf_weave.gen.go`。只需单方法示例时，可用 [`hf make aspect note`](../quick-start/generators.md) 生成一个带输入规范化逻辑的服务。
 
@@ -90,10 +100,13 @@ go run . catalog read private
 
 在私有切面方法上使用 `//hyperf:weave rule 优先级 模式 [更多模式]`，在私有业务方法上使用 `//hyperf:weave 公开方法名 rules`。
 
-- 匹配目标为同一接收者上显式选择 `rules` 的公开方法名，区分大小写。`*` 可以匹配零个或多个字符。`Read*` 和 `ReadOne` 同时命中时，同一条规则只执行一次。
-- 优先级数值大的在外层。同优先级按包内文件名的字典序、文件内声明顺序进入。外层最先进入、最后返回。
-- `Reader` 和 `*Reader` 分别匹配。业务方法接收者须为非泛型类型，方法签名为 `(context.Context, In) (Out, error)`。多个参数或结果可以组合成结构体。切面的 `aspect.Method[In, Out]` 必须和目标方法匹配。
-- 规则不会自动应用到没有标记的方法或其他接收者。如果某条规则没有匹配任何入口，或选择了 `rules` 的入口没有匹配规则，生成器会报告源文件位置。
+规则只匹配同一接收者上显式选择 `rules` 的公开方法名，区分大小写。`*` 匹配零个或多个字符。上例中 `Read*` 和 `ReadOne` 同时命中了 `ReadOne`，但它们属于同一条规则，所以只执行一次 `audit`。
+
+优先级数值越大，切面越靠外，越早进入、越晚返回。同优先级先按包内文件名的字典序，再按文件内声明顺序进入。
+
+`Reader` 和 `*Reader` 分别匹配。业务方法的接收者须为非泛型类型，签名为 `(context.Context, In) (Out, error)`。切面的 `aspect.Method[In, Out]` 必须和目标方法匹配。遇到多个参数或结果时，可把它们组合成结构体。
+
+未标记的方法和其他接收者不受影响。若规则没有匹配任何入口，或选择了 `rules` 的入口却没有匹配到规则，生成器会报告相应的源码位置。
 
 ## 在内部调用时保留切面
 
@@ -122,7 +135,9 @@ go run . catalog read private
 
 假设已有一个 `Reader.Read` 方法。调用方传入 `" 42 "` 时，希望读取 `42`。传入 `" private "` 时，希望拒绝访问，同时记下这次失败。下面用三个切面实现，业务方法仍然只负责读取。
 
-在支持 `hf go` 的 HF 版本中，用 `hf new --preset minimal demo example.org/demo` 创建应用，进入 `demo/`。已有应用可直接从新建文件开始。如果应用里已有上面的 `catalog` 示例，请改用 `hf go run . catalog read 42` 运行旧命令。两个命令共享应用入口，启动时都会初始化下文受 `aop.Require` 保护的包。
+请使用支持 `hf go` 的 HF 版本。新项目可运行 `hf new --preset minimal demo example.org/demo`，再进入 `demo/`。已有应用直接新建下文的文件即可。
+
+如果沿用上一个示例的应用，之后也要用 `hf go run . catalog read 42` 运行旧命令。两个命令共享应用入口，启动时都会初始化下文受 `aop.Require` 用于防止关键绑定被漏掉。普通 `go build` 可能编译成功，但未织入的程序会在初始化这个包时 panic。没有保护的绑定会被原生 Go 跳过。请同时调整本地、IDE、CI 和发布流程中的命令。
 
 ### 声明目标和切面
 
@@ -190,7 +205,7 @@ func ReadFile(ctx context.Context, args []string, reader *Reader) (string, error
 
 普通 `Bind` 允许目标省略上下文或末尾的 `error`，具体要求取决于各个切面的签名。`BindWithContext` 要求所有命中目标的首参都是 `context.Context`。
 
-同一目标的多个绑定按优先级从大到小进入，默认优先级为 0。同优先级按编译输入中的声明顺序进入。返回时按相反顺序退出。这里把审计放在最外层，确保守卫拒绝访问时也能记录错误。
+同一目标的多个绑定按优先级从大到小进入，返回时顺序相反。优先级默认为 0，同优先级按编译输入中的声明顺序进入。下面按 `Read` 的实际执行顺序，说明为什么拒绝访问时仍能留下审计记录。
 
 | 优先级 | 切面 | 执行过程 |
 | --- | --- | --- |
@@ -256,7 +271,7 @@ hf build .
 
 ## 调整编译期切面的行为
 
-以下写法分别从上面的 `modules/files/reader.go` 出发。每次改完可用 `hf aop explain ./modules/files Reader.Read` 查看实际绑定，再运行 `hf go test ./modules/files`。
+下面每种写法都从原始的 `modules/files/reader.go` 出发。试下一种之前，先恢复原示例。每次修改后，用 `hf aop explain ./modules/files Reader.Read` 核对实际绑定，再运行 `hf go test ./modules/files`。
 
 ### 就近标注单个方法
 
@@ -266,7 +281,9 @@ hf build .
 //hyperf:aspect audit priority=100 event="file.read"
 ~~~
 
-`//hyperf:aspect` 对应环绕切面，`//hyperf:before` 对应前置切面或守卫。例如 `//hyperf:before trim priority=80` 与 `aop.Before(trim, 80)` 的作用相同。对同一个切面只选一种写法，避免重复执行。指令可以和 `//hyperf:route`、`//hyperf:command`、`//hyperf:provide` 一起标在目标上。选项支持常量字面量，需要动态值或防漏保护时使用 Go 声明。
+`//hyperf:aspect` 声明环绕切面，`//hyperf:before` 声明前置切面或守卫。例如，`//hyperf:before trim priority=80` 等效于 `aop.Before(trim, 80)`。同一目标的同一切面只能选一种写法，重复绑定会报错。
+
+这些指令可与 `//hyperf:route`、`//hyperf:command`、`//hyperf:provide` 一起使用。指令选项接受常量字面量，动态取值或要求强制织入时请用 Go 声明。
 
 ### 按需生成切面参数
 
@@ -286,7 +303,9 @@ var _ = aop.BindWithContext((*Reader).Read,
 )
 ~~~
 
-此时日志中的事件名变为 `file.Read`。不需要目标信息时可以用 `.WithFunc("event", fn)`，其中 `fn` 的签名为 `func() string`。形参写成 `string` 会在进入切面时求值，写成 `aop.Lazy[string]` 则在每次 `Get()` 时调用提供者。要复用同一次求值的结果，请保存在局部变量中。选项名不能与目标业务参数名冲突。
+日志中的事件名变为 `file.Read`。若无须读取目标信息，可改用 `.WithFunc("event", fn)`，其中 `fn` 的签名为 `func() string`。
+
+形参写成 `string` 时，一进入切面就会求值。写成 `aop.Lazy[string]` 时，每次 `Get()` 都会调用提供函数。若要复用结果，请将它保存在局部变量中。选项名不能与目标业务参数名冲突。
 
 ### 用强类型 next 给下游设置超时
 
@@ -302,11 +321,13 @@ func limit(ctx context.Context, next func(context.Context) (string, error)) (str
 var _ = aop.Bind((*Reader).Read, aop.Around(limit, 40))
 ~~~
 
-`next(child)` 把派生的上下文传给业务方法，下游仍需主动响应取消。无需替换上下文时，可以把 `next` 声明为 `func() (string, error)` 并调用 `next()`。业务参数已经绑定，无需再传 `key`。每层最多委托一次。重复调用带末尾 `error` 的强类型 `next` 会返回 `aop.ErrNextCalled`，无末尾 `error` 时会 panic。
+`next(child)` 将派生上下文传给业务方法，下游仍需主动响应取消。若沿用当前上下文，可将 `next` 声明为 `func() (string, error)` 并调用 `next()`。业务参数已绑定，无需再传 `key`。
+
+每层最多调用一次 `next`。重复调用时，若最后一个返回值为 `error`，会收到 `aop.ErrNextCalled`。没有这个返回值时会触发 panic。
 
 ### 用 Point 读取参数并提前返回
 
-需要在多种签名间复用逻辑时，可以通过 `aop.Point` 访问本次调用。切面可以在 `Point` 之前接收 `context.Context`，也可以选择返回 `error`。无返回值的切面默认保留下游错误。有错误返回值的切面要透传下游错误时，应像 `audit` 一样返回 `Proceed` 的执行结果。
+多个方法签名不同时，可用 `aop.Point` 复用切面。切面可在 `Point` 前接收 `context.Context`，也可以返回 `error`。无返回值时默认保留下游错误。声明了 `error` 的切面若要保留原错误，请像 `audit` 一样返回 `Proceed` 的结果。
 
 将以下代码追加到文件末尾，用固定键模拟缓存命中。缓存切面的优先级低于守卫，让缓存命中也经过权限检查。
 
@@ -374,11 +395,15 @@ hf aop explain ./modules/files Reader.Read
 hf aop explain ./modules/files Reader.ReadLatest
 ~~~
 
-- `Read` 的显式 `Audit` 覆盖批量默认值，事件为 `file.read`，同一次调用只执行一次 `record`。同一级别重复绑定同类型注解会报错。
-- `ReadLatest` 使用默认事件 `file.lookup`。它内部又调用 `Read`，因此先看到内层的 `file.read`，再看到外层的 `file.lookup`。
-- `ReadHealth` 在检查签名前已被排除，无需接受上下文。`Exclude` 只影响当前 `Match`，其他独立绑定仍然有效。
+| 目标 | 选中的配置 | 日志 |
+| --- | --- | --- |
+| `Read` | 显式 `Audit` 覆盖批量默认值，`record` 只执行一次 | `file.read` |
+| `ReadLatest` | 使用批量默认值，内部再调用 `Read` | 先记录内层的 `file.read`，再记录外层的 `file.lookup` |
+| `ReadHealth` | 在检查签名前就被排除，因此无需接收上下文 | 此绑定不记录日志 |
 
-`Match` 只搜索当前包。`Reader.Read*` 匹配方法，`Read*` 只匹配包级函数。每个模式都必须命中，每个排除模式都必须匹配原集合中的目标，最终至少保留一个目标。如果只想附加元数据，可在绑定中加入 `aop.Tag(...)`，由已有切面用 `aop.Annotation[T](p)` 读取。标签本身不会增加切面。
+`Match` 只搜索当前包。`Reader.Read*` 匹配方法，`Read*` 只匹配包级函数。每个模式都必须命中。每个排除模式都要匹配原集合中的目标，最终至少保留一个目标。`Exclude` 只影响当前 `Match`，其他独立绑定仍然有效。
+
+同一级别重复绑定同类型注解会报错。若只想附加元数据，可以在绑定中加入 `aop.Tag(...)`，在已有切面中用 `aop.Annotation[T](p)` 读取。标签本身不会增加切面。
 
 ## 生成、预览与排查
 

@@ -1,12 +1,12 @@
 # 响应与异常处理
 
-[开发者手册](../README.md) · [请求与输入校验](request.md) · [中间件](middleware.md) · [路由](routing.md)
+[开发手册](../README.md) · [请求与输入校验](request.md) · [中间件](middleware.md) · [路由](routing.md)
 
-处理器返回 `(web.Response, error)`。操作成功时返回响应和 `nil`，失败时返回空响应和错误。框架在处理链结束后统一写出状态、响应头与正文。
+处理器返回 `(web.Response, error)`。成功时返回响应和 `nil`，失败时返回 `web.Response{}` 和错误，交给[异常处理器](#统一错误格式)生成响应。处理链结束后，框架统一写出状态码、响应头和正文。
 
 ## 返回 JSON 与响应头
 
-将以下代码保存到[示例项目](routing.md)的 `modules/app/receipt.go`，运行 `hf generate .` 后重启。请求 `GET /receipts/42` 可看到 JSON 和 `Cache-Control` 响应头。
+下面的接口按编号返回收据，并通过 `Cache-Control` 禁止缓存。将代码保存到[示例项目](routing.md#注册第一个接口)的 `modules/app/receipt.go`。
 
 ~~~go
 package app
@@ -33,30 +33,44 @@ func ShowReceipt(r *http.Request) (web.Response, error) {
 }
 ~~~
 
-`web.JSON` 在返回前完成编码。先检查错误再改响应头，避免失败时操作空的 `Headers`。输出业务数据时只选择允许公开的字段，避免直接序列化带有内部信息的数据库对象。
+运行 `hf generate .` 并重启服务。在另一个终端执行 `curl -i http://127.0.0.1:19503/receipts/42`，应看到 `Cache-Control: private, no-store` 和正文 `{"id":42}`。
 
-| 目的 | 在处理器中使用 |
+`web.JSON` 在返回前完成编码。先检查错误再修改响应头，避免编码失败时向空的 `Headers` 写入数据。示例只输出收据编号，实际接口也应明确选择可公开的字段，避免直接序列化包含内部信息的数据库对象。
+
+| 目的 | 处理器写法 |
 | --- | --- |
 | 简短文本 | `return web.Text(200, "ok"), nil` |
 | JSON | `return web.JSON(200, value)` |
-| 创建成功 | 用 `web.JSON(201, value)` 构造响应，检查错误后通过 `res.Headers.Set("Location", path)` 标示资源地址 |
+| 创建成功 | 用 `web.JSON(201, value)` 构造响应，检查错误后调用 `res.Headers.Set("Location", path)` 标明新资源地址 |
 | 无正文 | `return web.Response{Status: http.StatusNoContent}, nil` |
-| 重定向 | 返回 302 或 303，设置 `Location`。站内路径可用[命名路由](routing.md)生成 |
+| 重定向 | 返回 302 或 303，设置 `Location`。站内路径可用[命名路由](routing.md#命名路由和反向生成链接)生成 |
 | 二进制数据 | `return web.Response{Status: 200, Headers: http.Header{"Content-Type": {"application/octet-stream"}}, Body: data}, nil` |
 
-`Headers.Set` 替换同名头，`Headers.Add` 追加一个值。例如使用 `res.Headers.Add("Set-Cookie", cookie.String())` 追加独立的 `http.Cookie`。手动构造响应时要先分配 `http.Header`。
+`Headers.Set` 会替换同名头。要发送多个 Cookie，分别调用 `res.Headers.Add("Set-Cookie", cookie.String())` 追加每个 `http.Cookie`。手动构造响应时，先分配 `http.Header` 再调用 `Set` 或 `Add`。
 
-可返回的状态范围为 200–599，超出时框架改为 500。`web.JSON` 额外拒绝 204、205 和 304。`HEAD`、204、304 的响应不写正文。此接口会在内存中保留完整正文，较大的下载或持续推送应使用专门的流式处理器。
+状态码必须在 200–599 之间，超出范围时框架返回 500。`web.JSON` 还会拒绝 204、205 和 304。对于 `HEAD` 请求以及状态码为 204、304 的响应，框架不会写出正文。`web.Response` 将整个正文保存在内存中，大文件下载或持续推送应使用专门的流式处理器。
 
 ## 统一错误格式
 
-`minimal` 模板已在 `modules/app/base.go` 提供 `*web.ExceptionChain`，默认使用 `web.JSONExceptions(nil)`。例如 `GET /receipts/abc` 会返回 400 和以下内容。
+试着访问 `GET /receipts/abc`。虽然处理函数把错误消息写成了 `invalid receipt id`，客户端看到的却是 400 和标准的 HTTP 描述。
 
 ~~~json
 {"status":400,"message":"Bad Request"}
 ~~~
 
-`JSONExceptions` 使用标准 HTTP 状态描述，避免向客户端返回原始错误。需要业务错误码时，将专用处理器放在它前面。以下函数可以替换模板中已有的 `Exceptions`，并为该文件增加 `database/sql` 导入。不要重复注册同一类型的提供者。
+`minimal` 模板在 `modules/app/base.go` 中提供了 `*web.ExceptionChain`，默认用 `web.JSONExceptions(nil)` 处理错误。它会隐藏原始错误消息，并按下表生成响应。
+
+| 错误 | `web.JSONExceptions` 的响应 |
+| --- | --- |
+| 取消或超时 | 408，连接已断开时客户端可能收不到响应 |
+| 表单授权被拒绝 | 403 |
+| 字段校验失败 | 422，`errors` 按字段列出规则名 |
+| 带标准 4xx 或 5xx 状态的 `*web.HTTPError` | 对应状态及标准描述 |
+| 其他错误或处理器 panic | 500 |
+
+需要业务错误码时，把专用处理器放在 `web.JSONExceptions` 前面。处理器返回 `false` 时框架继续查找，第一个返回 `true` 的处理器决定最终响应。
+
+例如，若整个应用都把 `sql.ErrNoRows` 视为资源不存在，可以在 `base.go` 中导入 `database/sql`，用以下函数替换已有的 `Exceptions`，避免重复注册。若只有部分查询适用，应先在业务层识别场景，再返回对应的领域错误。
 
 ~~~go
 //hyperf:provide
@@ -72,20 +86,18 @@ func Exceptions() *web.ExceptionChain {
 }
 ~~~
 
-只有在整个应用都把 `sql.ErrNoRows` 视为资源不存在时才使用这条映射。否则由业务层识别场景，再返回明确的领域错误。第一位返回 `true` 的处理器决定结果，返回 `false` 则继续查找。
+没有安装 JSON 异常处理器时，默认的文本响应可能直接发送 `HTTPError.Message`，请只写适合公开的内容。
 
-| 错误 | `web.JSONExceptions` 返回 |
-| --- | --- |
-| 取消或超时 | 408，已断开连接的客户端可能收不到响应 |
-| 表单授权拒绝 | 403 |
-| 字段校验错误 | 422，`errors` 按字段列出规则名 |
-| 带有标准 4xx 或 5xx 状态的 `*web.HTTPError` | 对应状态及标准描述 |
-| 未匹配的错误或处理器 panic | 500 |
-
-如果没有安装 JSON 异常处理器，默认文本处理可能直接发送 `HTTPError.Message`。请只写适合公开的消息。认证挑战、可用方法和重试时间可用 `web.WithErrorHeaders` 附加到错误上，框架会按最终状态筛选 `WWW-Authenticate`、`Allow` 和 `Retry-After`。
+用 `web.WithErrorHeaders` 给错误附加协议头时，框架会按最终状态筛选。400、401 和 403 可带 `WWW-Authenticate`，405 可带 `Allow`，429 和 503 可带 `Retry-After`。
 
 ## 响应已开始写出
 
-`Handled` 在写出前触发。`Terminated` 在写出后、请求作用域释放前触发。如果 `ResponseWriter.Write` 返回错误或只写入部分正文，`RequestEvent.Err` 会保留写入失败和已有的业务错误。可用 `errors.Is` 检查 `io.ErrShortWrite`，也可以用 `errors.As` 找到原始业务错误。
+一旦提交状态码，写出失败也无法再换成错误响应。框架不会再次调用异常处理器，也不会在已有正文后追加错误信息。要监测写入是否完成，应关注 `Terminated` 事件。
 
-此时状态码已提交，框架不会再次调用异常处理器或追加错误正文。写入器发生 panic 时，终止事件仅记录固定描述，随后原 panic 继续交给 HTTP 服务器处理。写入成功只能说明写入器接收了数据，不能证明客户端已收到全部正文。
+~~~text
+Handled → 写出状态码和正文 → Terminated → 释放请求作用域
+~~~
+
+如果 `ResponseWriter.Write` 返回错误或只写入部分正文，`Terminated` 的 `RequestEvent.Err` 会同时保留写入错误和先前的业务错误。用 `errors.Is` 检查 `io.ErrShortWrite`，用 `errors.As` 查找原始业务错误。
+
+写入器发生 panic 时，终止事件只记录固定的 panic 描述，原 panic 继续交给 HTTP 服务器处理。写入成功只说明写入器接收了数据，无法证明客户端已收到完整正文。

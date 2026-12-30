@@ -1,12 +1,12 @@
 # 集合
 
-[开发者手册](../README.md) · [数据校验](validation.md) · [调用上下文与并行任务](context.md)
+[开发手册](../README.md) · [数据校验](validation.md) · [调用上下文与并行任务](context.md)
 
-`collection` 包提供处理 Go 切片的泛型函数。可以直接把查询结果传给这些函数，得到普通切片、分组列表或按键索引的映射。各函数会立即计算结果，无需构造集合对象。
+要过滤查询结果、按键分组或分批处理，可以直接把 Go 切片传给 `collection` 包的泛型函数。各函数立即计算，返回普通切片、分组列表或映射，无需先构造集合对象。
 
 ## 按仓库整理发货明细
 
-在用 `hf new --preset minimal demo example.org/demo` 创建的应用中，新建 `modules/shipping/entry.go`。示例过滤零数量明细，按仓库分组，再把有效明细拆成指定大小的批次。
+发货时要按仓库列出商品，后台任务则要分批处理所有有效明细。两者可以共用过滤后的切片。用 `hf new --preset minimal demo example.org/demo` 创建应用，把以下代码写入 `demo/modules/shipping/entry.go`。
 
 ~~~go
 package shipping
@@ -69,7 +69,13 @@ hf check .
 go run . shipping plan 3
 ~~~
 
-输出 `west=A,C east=B,A batches=2 last-A=5`。数量为零的 `X` 被过滤，剩下四条按原始顺序分成三条和一条两个批次。`A` 有两条明细，按仓库分组时两条都保留，按商品编号建立索引时只保留最后一条。
+输出为 `west=A,C east=B,A batches=2 last-A=5`。过滤掉数量为零的 `X` 后，三种操作都使用剩余的四条明细。
+
+| 操作 | 结果 | 原因 |
+| --- | --- | --- |
+| 按仓库分组 | `west=A,C`，`east=B,A` | 两个仓库各有一条 `A`，两条都保留 |
+| 每批最多 3 条 | 第一批 `A,B,C`，第二批 `A` | 按过滤后的原始顺序切分，允许跨仓库 |
+| 按商品编号建索引 | `latest["A"].Quantity` 为 `5` | 后面的 `east` 明细覆盖了前面的 `west` 明细 |
 
 如需保证每个批次只属于一个仓库，在遍历 `warehouses` 时分别调用 `collection.Chunk(group.Items, size)`。拆分批次只改变数据组织方式，任务并发上限和取消策略可以通过 [`invocation.Parallel`](context.md) 单独设置。
 
@@ -87,10 +93,13 @@ go run . shipping plan 3
 
 ## 空输入、键类型和错误
 
-- 输入为 `nil` 或空切片时，列表操作返回非 `nil` 的空切片，`KeyBy` 返回空映射。对结果做 JSON 编码，分别得到 `[]` 和 `{}`。
-- `Chunk` 的 `size` 小于或等于零时返回空切片。示例先检查命令参数，因此 `go run . shipping plan 0` 会报告 `expected a positive batch size`，避免用户误认为没有数据。
-- `GroupBy` 和 `KeyBy` 使用 Go 的映射键相等规则，不会转换数字字符串和布尔值。键类型必须可比较。若使用 `any` 作为键，确保动态值也可比较。以切片或映射作为动态键会触发 panic。
-- 回调没有错误返回通道。数据转换有可能失败时，可以先做[数据校验](validation.md)，或用显式循环逐项处理错误。不要在回调中修改输入。
+输入为 `nil` 或空切片时，列表操作返回非 `nil` 的空切片，`KeyBy` 返回空映射。编码为 JSON 后分别是 `[]` 和 `{}`。
+
+`Chunk` 在 `size` 小于或等于零时返回空切片。示例先检查参数，因此 `go run . shipping plan 0` 会报告 `expected a positive batch size`，便于区分参数错误和没有数据。
+
+`GroupBy` 和 `KeyBy` 按 Go 的映射键相等规则比较，不会转换数字字符串和布尔值。键必须可比较。若键的类型是 `any`，还要检查动态值。用切片或映射作为动态键会触发 panic。
+
+回调不能返回错误，也不应修改输入。转换可能失败时，可先做[数据校验](validation.md)，或用显式循环逐项处理错误。
 
 ## 结果是否共享内存
 

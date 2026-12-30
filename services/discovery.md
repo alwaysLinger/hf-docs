@@ -2,11 +2,13 @@
 
 [开发手册](../README.md) · [RPC 服务与客户端](rpc.md) · [部署与停机](deployment.md)
 
-服务提供方把自己的可访问地址注册到 Consul 或 Nacos。调用方按照服务名获取健康节点，交给 `discovery.Pool` 做平滑加权轮询。一个节点池只管理一个服务的一种协议，同一进程内的多个请求可以共享。
+地址固定时，用 `pool.Replace` 直接把节点列表交给调用方。服务经常扩缩容时，由提供方把地址注册到 Consul 或 Nacos，调用方按服务名查询健康节点并持续更新本地列表。
+
+两种方式共用 `discovery.Pool`。一个池只管理一个服务的一种协议，同进程的请求可以共用它。调用方从本地池选址，因此[注销实例后仍可能收到请求](#nacos-刷新失败时的旧地址)。
 
 ## 先验证选址
 
-若节点地址来自配置文件，可以直接使用 `pool.Replace` 提交完整列表，无需注册中心。将下列代码放到应用的 `modules/app/nodes.go`，执行 `hf generate .` 和 `go run . nodes show` 即可观察分配。示例只输出地址，不发送请求。
+下面用两个地址演示默认的平滑加权轮询。无需启动注册中心或 RPC 服务。将代码保存为 `modules/app/nodes.go`，在应用根目录运行 `hf generate .` 和 `go run . nodes show`。这个命令只打印地址，不发请求。
 
 ~~~go
 package app
@@ -39,18 +41,22 @@ func ShowNodes(_ context.Context, _ []string) (string, error) {
 }
 ~~~
 
-预期三个端口依次为 `19504`、`19505`、`19504`。节点权重为 0 时按 1 处理。同一列表中地址必须唯一。重复提交相同的节点列表会保留轮询进度。
+输出的端口依次为 `19504`、`19505`、`19504`。权重为 2 的节点分到了三次中的两次。节点的权重为 0 时按 1 处理。同一列表中的地址必须唯一，重复提交相同列表会保留轮询进度。
 
-节点列表尚未刷新时，幂等 RPC 重试可能再次选中高权重的故障实例。共享池有两种可选策略，默认都关闭。
+高权重节点发生故障而列表尚未刷新时，幂等 RPC 重试可能再次选中它。要优先尝试其他节点，可在共享池上启用以下设置。
 
-- `pool.SetPreferDifferentNodeOnRetry(true)` 让重试优先[避开上一次选中的 URL](rpc.md#幂等-rpc-重试换址)。
-- `pool.SetPreferUntriedNodesOnRetry(true)` 让重试优先[选择本次调用尚未尝试的 URL](rpc.md#重试优先未尝试的节点)。两项都开启时优先用这一项，关闭它后仍保留前一项的设置。
+| 希望重试时怎么选 | 设置 |
+| --- | --- |
+| [避开上一次的地址](rpc.md#幂等-rpc-重试换址) | `pool.SetPreferDifferentNodeOnRetry(true)` |
+| [先试本次调用尚未用过的地址](rpc.md#重试优先未尝试的节点) | `pool.SetPreferUntriedNodesOnRetry(true)` |
 
-两种策略都在每次重试时读取当前快照。平滑加权轮询和加权随机只在候选节点之间按权重选址。首次尝试、`Next` 和 `Acquire` 不受影响。
+两项默认都关闭。同时开启时第二项优先，关闭第二项后第一项仍然有效。每次重试都从当前快照挑选候选节点，再在候选范围内按权重轮询或随机选择。首次尝试、`Next` 和 `Acquire` 不受影响。
 
 ## 在 Consul 注册并调用服务
 
-以下示例沿用 [RPC 教程](rpc.md) 创建的 `api` 项目，依赖 `hf make rpc billing` 生成的 `modules/rpc_billing`。准备一套在本机 `127.0.0.1:8500` 运行的独立开发用 Consul。为了能分别观察上线和下线，示例将注册做成独立命令。正式部署时，应把注册句柄交给提供服务的进程管理。
+沿用 [RPC 教程](rpc.md#创建服务)创建的 `api` 项目，确认已用 `hf make rpc billing` 生成 `modules/rpc_billing`。在 `127.0.0.1:8500` 启动独立的开发用 Consul。
+
+本例将 HTTP 服务和注册命令分开运行，这样就能单独注销实例，观察调用方的变化。正式部署时，让服务进程管理自己的注册句柄。
 
 将以下文件保存为 `modules/app/registry.go`。若你的 Go 模块名不同，请修改 `example.org/api` 导入前缀。
 
@@ -126,7 +132,9 @@ go build -o service .
 curl -fsS http://127.0.0.1:19504/readyz && ./service billing announce
 ~~~
 
-等 Consul 健康检查通过，在第三个终端运行 `./service billing call`，预期输出 `invoice-42`。在第二个终端按 Ctrl+C，等待注销完成。若没有其他健康实例，再次调用会收到 `discovery.ErrNoNodes`。此时仍可直接访问原 HTTP 服务。最后停止第一个终端的服务。
+等 Consul 健康检查通过，在第三个终端运行 `./service billing call`，预期输出 `invoice-42`。
+
+在第二个终端按 Ctrl+C，等待注销完成，再执行一次 `./service billing call`。如果没有其他健康实例，选址会返回 `discovery.ErrNoNodes`。此时仍可直接访问第一个终端的 HTTP 服务。验证完再停止它。
 
 ### Consul HTTP 就绪检查
 
@@ -147,28 +155,34 @@ Consul 代理沿用 `Node.URL` 的协议、主机和端口，向 `http://127.0.0
 
 ## 持续更新节点池
 
-`Refresh` 适用于一次性查询。常驻客户端可在启动时刷新一次，然后把同一个池交给 RPC 客户端和订阅循环。为每个池启动一个更新循环，由应用负责取消上下文并等待退出。
+一次性查询用 `Refresh`。常驻客户端可在启动时先刷新一次，再把同一个池交给 RPC 客户端和订阅循环。每个池只启动一个循环，应用退出时取消其上下文并等待循环结束。
+
+注册中心返回有效的空列表时，节点池会立即清空。查询失败则保留最近的有效列表。若希望主动清空，调用 `pool.Replace(nil)`。
 
 | 更新方式 | 调用 | 错误处理 |
 | --- | --- | --- |
-| Consul 阻塞查询 | `c.Watch(ctx, "billing", pool, 2*time.Second, report)` | 保留最近有效列表，通过 `report func(error)` 报告错误，退避后继续 |
-| Nacos HTTP v1 轮询 | `n.Watch(ctx, "billing", pool, 5*time.Second, report)` | 失败后保留最近有效列表，报告错误，自动退避并重试 |
-| 通用定时轮询 | `pool.Watch(ctx, resolver, "billing", 5*time.Second)` | 遇到第一个错误就返回，由调用方决定何时重启、何时停止使用旧数据 |
+| Consul 阻塞查询 | `c.Watch(ctx, "billing", pool, 2*time.Second, report)` | 调用 `report` 后退避重试 |
+| Nacos HTTP v1 轮询 | `n.Watch(ctx, "billing", pool, 5*time.Second, report)` | 调用 `report` 后退避重试 |
+| 通用定时轮询 | `pool.Watch(ctx, resolver, "billing", 5*time.Second)` | 首次出错即返回，由调用方决定何时重启、何时停用旧数据 |
 
-Consul 客户端默认 HTTP 超时为 4 秒。自定义超时时要大于阻塞等待时长加上该时长的 1/16。错误回调同步执行，应尽快返回。有效的空结果会立即清空节点池，注册中心请求失败则保留旧地址。需要立即清空时，调用 `pool.Replace(nil)`。
+`report func(error)` 同步执行，应尽快返回。Consul 客户端的 HTTP 超时默认为 4 秒。自定义超时须大于阻塞等待时长的 17/16，例如阻塞等待 2 秒时，超时应大于 2.125 秒。
 
 ## Nacos 轮询与自动恢复
 
-常驻消费端想在注册中心恢复后自动接收新地址时，使用 `discovery.NewNacos` 创建的客户端调用 `n.Watch`。该方法立即查询一次，随后串行轮询。它会阻塞到上下文结束或配置检查失败。若需要遇错就退出，仍可使用 `pool.Watch`。
+用 `discovery.NewNacos` 创建客户端后，调用 `n.Watch` 即可在注册中心恢复后自动更新地址。它会立即查询一次，随后串行轮询，直到上下文结束或配置检查失败。
 
-以 5 秒间隔为例，连续失败时先后等待 5、10、20、40 秒，此后每次等待 40 秒。任何一次成功刷新都会将等待恢复为 5 秒，包括相同列表和空列表。下次等待从本次查询和错误回调结束后开始。间隔至少为 1 毫秒，且乘以 8 不能超出 `time.Duration` 的范围。
+假设轮询间隔为 5 秒。一次查询和错误回调结束后，才开始计算下次等待时间。连续失败时，等待时间依次为 5、10、20、40 秒，之后固定为 40 秒。任一次成功刷新都会把等待时间恢复到 5 秒，包括返回相同列表和空列表的情况。间隔至少为 1 毫秒，乘以 8 后不能超出 `time.Duration` 的范围。退避没有随机抖动，大批实例重启时可错开启动时间。
 
-- 每次查询失败都会同步调用可选的 `report func(error)`。回调应尽快返回。单次 HTTP 超时会重试，取消外层上下文则停止。应用退出时要取消并等待循环返回。
-- 轮询与[限制旧地址的使用时间](#限制旧地址的使用时间)分别设置。若允许地址使用 15 秒，长时间退避时客户端可能暂时无地址可用。成功收到有效列表后会自动恢复选址。时限不会触发额外查询。
-- 对于 HTTP v1 实例列表，`hosts: []` 是有效空表，会清空池。若元素为 `null`，或缺失布尔类型的 `healthy`，`Nacos.Resolve` 返回 `discovery.ErrResponse`。轮询会保留上次列表并退避。显式 `healthy: false` 的节点仍按不健康处理。
-- 每个池只启动一个更新循环。多个进程的退避没有随机抖动，大批实例同时重启时可错开启动时间。
+| HTTP v1 查询结果 | 节点池如何处理 |
+| --- | --- |
+| `hosts: []` | 有效空列表，立即清空池 |
+| 节点明确标注 `healthy: false` | 按不健康处理，排除该节点 |
+| 元素为 `null`，或 `healthy` 缺失、类型不是布尔值 | `Nacos.Resolve` 返回 `discovery.ErrResponse`，保留旧列表并退避 |
+| 单次 HTTP 请求超时 | 保留旧列表并退避重试。取消外层上下文才会停止轮询 |
 
-在包含该接口的应用中创建 `modules/app/nacos_test.go`。以下测试使用回环 HTTP 服务模拟首次查询返回 503，后续查询返回一个健康节点。测试间隔缩短到 50 毫秒，无需安装 Nacos。
+每次失败都会同步调用可选的 `report`。轮询间隔与[旧地址的使用时限](#限制旧地址的使用时间)独立。例如时限为 15 秒时，客户端可能在 40 秒的退避期内失去可用地址。到期不会触发额外查询，等成功刷新出健康节点后才能恢复选址。
+
+在应用中创建 `modules/app/nacos_test.go`。测试用本地 HTTP 服务模拟首次查询返回 503，随后返回一个健康节点，轮询间隔缩短为 50 毫秒，无需安装 Nacos。
 
 ~~~go
 package app
@@ -232,13 +246,15 @@ func TestNacosRecovery(t *testing.T) {
 
 ## 限制旧地址的使用时间
 
-后台刷新失败时，节点池默认仍可使用上次的地址。若业务最多容忍 15 秒未确认的地址，在共享池上设置 `pool.SetMaxSnapshotAge(15 * time.Second)` 并检查返回的错误。时限应覆盖正常的轮询间隔或 Consul 阻塞等待、抖动及网络耗时，否则正常运行期间也可能拒绝选址。
+默认情况下，即使一直刷新失败，调用方也能继续使用上一次的地址。若业务最多容忍 15 秒未经确认的地址，在共享池上调用 `pool.SetMaxSnapshotAge(15 * time.Second)` 并检查返回的错误。时限要覆盖正常轮询间隔或 Consul 阻塞等待，还要留出网络耗时和抖动的余量。
 
-- 从本地成功提交列表时开始计时。`Replace`、`Refresh` 和各类 `Watch` 提交相同列表也会重新计时，保留轮询进度和节点摘除状态。失败、无效响应和被舍弃的旧结果不会续期。注册中心返回的数据本身仍可能滞后。
-- 非空列表达到时限时，`Next` 和 `Acquire` 返回 `discovery.ErrStaleSnapshot`，在途调用继续执行。`Len` 仍显示上次列表的大小。成功刷新为空表则立即停止选址，返回 `discovery.ErrNoNodes`。
-- 调整时限不会重新计时。负值返回 `discovery.ErrInvalid` 并保留原设置。设为零后取消限制，池中尚未清除的旧地址可能重新可用。
+计时从本地成功提交列表开始。`Replace`、`Refresh` 和各类 `Watch` 提交同一列表也会重新计时，并保留轮询进度和节点摘除状态。失败、无效响应和被舍弃的旧结果不会续期。时限只能约束本地快照的年龄，注册中心返回的数据仍可能滞后。
 
-使用包含此接口的 HF 版本。在应用中创建 `modules/app/snapshot_test.go`，用 Go 的虚拟时钟检查过期和恢复，无需启动注册中心。
+非空列表恰好满 15 秒时，`Next` 和 `Acquire` 返回 `discovery.ErrStaleSnapshot`。在途调用继续执行，`Len` 仍显示上次列表的大小。若刷新成功但列表为空，选址立即返回 `discovery.ErrNoNodes`。
+
+调整时限不会重新计时。负值返回 `discovery.ErrInvalid` 并保留原设置。设为零会取消限制，让池中尚未清除的旧地址重新可用。
+
+在应用中创建 `modules/app/snapshot_test.go`。下面用 Go 的虚拟时钟检查过期和恢复，无需启动注册中心或实际等待 15 秒。
 
 ~~~go
 package app
@@ -304,10 +320,13 @@ func TestSnapshotExpiry(t *testing.T) {
 
 ## 注册中心配置与下线
 
-同时上线多个实例时，用 [`RegisterGroup` 管理整组的回滚与注销](governance.md#一组服务共同启动和退出)。
+`Endpoint` 填注册中心的 HTTP 或 HTTPS 根地址，不附加 API 路径。`Node.URL` 填调用方可达的完整服务地址，含端口和 RPC 路径。跨容器部署时，把示例中的回环地址换成可路由地址。
 
-- `Endpoint` 填注册中心的 HTTP 或 HTTPS 根地址，不附加 API 路径。`Node.URL` 则应填消费方可达的完整服务地址，含端口和 RPC 路径。跨容器部署要换成可路由地址。样例的回环地址仅适合本机。
-- Consul 的 `Config.Token` 用于 ACL。实例 ID 在同一个代理内须唯一。按服务的下线需求选择默认 TCP 检查或 [HTTP 就绪检查](#consul-http-就绪检查)。
-- Nacos 使用 `discovery.NewNacos`、HTTP v1 临时实例、5 秒心跳。配置 `Group` 和 `Namespace` 选择分组与命名空间。实例地址使用 IP，默认分组为 `DEFAULT_GROUP`。当前适配器不接受 Consul 的 `Token` 选项。
-- `RegisterScoped` 同步注册，成功后保持注册直至父上下文取消、心跳失败或显式调用 `reg.Close()`。使用进程级上下文，避免把短请求的上下文传入。`Close` 等待一次注销完成，合并返回心跳与注销错误，注销使用单独的 3 秒超时。
-- 上线时先启动监听并确认业务就绪，再注册。下线时撤销注册并启动摘流，按停机预算等待在途请求。注册中心写入超时的结果可能不确定，复用实例 ID 前应查询并确认实际状态。
+| 注册中心 | 需要核对的配置 |
+| --- | --- |
+| Consul | `Config.Token` 用于 ACL。同一代理内的实例 ID 须唯一。按下线要求选择 TCP 检查或 [HTTP 就绪检查](#consul-http-就绪检查) |
+| Nacos | `discovery.NewNacos` 使用 HTTP v1 临时实例，每 5 秒发送心跳。实例地址使用 IP。通过 `Group` 和 `Namespace` 选择分组与命名空间，默认分组为 `DEFAULT_GROUP`。不支持 Consul 的 `Token` 选项 |
+
+确认监听器和业务都已就绪，再用进程级上下文调用 `RegisterScoped` 同步注册。若传入短请求的上下文，请求结束就可能触发注销。要让多个实例同时上线和下线，用 [`RegisterGroup` 管理整组的回滚与注销](governance.md#一组服务共同启动和退出)。
+
+父上下文取消、心跳失败或显式调用 `reg.Close()` 都会触发注销。`Close` 等待注销完成，合并返回心跳与注销错误。注销使用独立的 3 秒超时。下线时及时启动摘流，按停机预算等待在途请求。若注册中心写入超时，先查询实际状态，再决定能否复用实例 ID。

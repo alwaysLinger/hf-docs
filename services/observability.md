@@ -2,7 +2,9 @@
 
 [开发手册](../README.md) · [RPC 服务](rpc.md) · [异步队列](queue.md) · [部署与停机](deployment.md)
 
-启用 `metrics` 后，HTTP 进程在 `/metrics` 暴露 Prometheus 文本指标，每个进程把已完成操作的结构化日志写到标准错误。先用指标判断哪个环节出错，再用请求编号定位对应日志，最后通过链路标识还原上下游调用。
+排查一次慢请求时，先看指标，确定耗时集中在哪类操作。再用 `request_id` 查找这次请求的日志，通过 `trace_id` 和父子跨度还原上下游调用。
+
+启用 `metrics` 后，HTTP 进程在 `/metrics` 提供 Prometheus 文本指标，各进程把已完成操作的结构化日志写入标准错误。
 
 ## 查看一次请求
 
@@ -24,7 +26,9 @@ curl -fsS http://127.0.0.1:19506/metrics | grep '^hf_operations_total'
 grep '"request_id":"demo-42"' operations.log
 ~~~
 
-新进程首次抓取前只有上述两次调用时，`role="http"` 和 `role="server"` 各计一次。`POST /rpc` 由 RPC 服务器记录，HTTP 中间件跳过该入口。抓取 `/metrics` 本身也是一次 HTTP 调用，其结果会出现在后续快照中。探针和其他请求也会增加计数。
+如果新进程只收到上面的两次调用，第一次抓取时会看到 `role="http"` 和 `role="server"` 各计一次。前者是 `GET /healthz`，后者是 `POST /rpc`。HTTP 中间件会跳过 RPC 入口，由 RPC 服务器单独计数。最后一条命令可查到带有 `demo-42` 的健康检查日志。
+
+抓取 `/metrics` 本身也是一次 HTTP 调用，要到下一次抓取时才能看到它的计数。探针和其他请求也会增加计数。
 
 ## 接入 Prometheus
 
@@ -44,7 +48,7 @@ scrape_configs:
 | `hf_operation_errors_total` | 其中失败的操作数 |
 | `hf_operation_duration_seconds` | 操作耗时直方图，桶上限为 1 毫秒、10 毫秒、100 毫秒、1 秒和无穷大 |
 
-例如查看过去 5 分钟 RPC 服务端的错误比例，按下面的 PromQL 查询。业务量为零时没有有意义的错误比例，可搭配请求量设置告警条件。
+以下 PromQL 计算最近 5 分钟 RPC 服务端的错误比例。没有请求时比例没有意义，设置告警时应同时检查请求量。
 
 ~~~promql
 sum(rate(hf_operation_errors_total{job="hyperf-api",role="server"}[5m]))
@@ -52,7 +56,9 @@ sum(rate(hf_operation_errors_total{job="hyperf-api",role="server"}[5m]))
 sum(rate(hf_operations_total{job="hyperf-api",role="server"}[5m]))
 ~~~
 
-`client` 统计逻辑 RPC 调用，`attempt` 统计实际尝试。若后者持续高于前者，检查重试、超时和下游节点。其他角色包括 `sql`、`redis`、`producer`、`consumer`、`config`，自定义角色统一归入 `other`。只会统计接入录制器的操作。请求 ID、URL、用户和业务参数不会成为指标标签。
+判断重试是否增加了下游负担时，比较 `client` 和 `attempt`。前者统计逻辑 RPC 调用，后者统计实际尝试。例如一笔查询在第二次尝试时成功，会让 `client` 增加 1、`attempt` 增加 2。若两者持续拉开差距，检查重试策略、超时和下游节点。
+
+只有接入录制器的操作才会计数。其他角色包括 `sql`、`redis`、`producer`、`consumer` 和 `config`，自定义角色统一归入 `other`。请求 ID、URL、用户和业务参数不会成为指标标签。
 
 计数器在进程重启时重置。独立的 `worker`、`schedule` 及命令进程各有自己的内存与日志。HTTP 的 `/metrics` 无法读取其他进程的计数。如需采集后台进程，可在该进程单独挂载 `signals.Prometheus()` 并管理监听器和退出流程。
 
@@ -83,23 +89,44 @@ func Preview(r *http.Request, rec *telemetry.Recorder) (web.Response, error) {
 }
 ~~~
 
-停止旧服务，执行 `hf generate .`，再用 `go run . serve 127.0.0.1:19506` 启动。请求 `curl -fsS -H 'X-Request-ID: demo-43' http://127.0.0.1:19506/preview`，预期返回 `ready`。标准错误中会出现 `other` 和 `http` 两条日志，共享 `request_id` 和 `trace_id`。前者的 `parent_span_id` 对应后者的 `span_id`。
+停止旧服务后，在应用根目录运行以下命令。
+
+~~~bash
+hf generate .
+go run . serve 127.0.0.1:19506
+~~~
+
+在另一个终端执行 `curl -fsS -H 'X-Request-ID: demo-43' http://127.0.0.1:19506/preview`，预期返回 `ready`。回到服务终端，找到 `other` 和 `http` 两条日志。它们的 `request_id` 和 `trace_id` 相同，`other` 的 `parent_span_id` 等于 `http` 的 `span_id`，说明预览操作是这次 HTTP 请求的子操作。
 
 ## 关联日志与跨服务追踪
 
-- `X-Request-ID` 接受 1 至 128 个 ASCII 字母、数字或 `_.:-`。`traceparent` 支持 W3C 版本 00，小写十六进制、非零的 Trace ID 与 Span ID、采样标志 00 或 01。普通 HTTP 入口遇到重复或非法的关联头会返回 400。关联 ID 不能作为身份凭证。
-- 日志中的 `duration_us` 使用微秒，Prometheus 直方图使用秒。`sampled=false` 的操作仍会计入指标及结构化日志。日志只记录限定字段，定位业务原因时可用 `telemetry.Current(ctx).RequestID` 补充关联信息，避免记录原始负载、口令或数据库连接串。
-- 需要跨进程关联任务时，生产端用 `telemetry.Job` 构造消息，消费端用 `rec.JobHandler` 包装处理器，两端采用相同的消息格式。模板的字符串任务已经接入，普通注册任务需单独接入。
-- 需要向 OpenTelemetry Collector 导出链路时，使用含 `telemetry/otel` 和 `telemetry/otlp` 的完整框架模块。默认骨架随附的精简运行时不含这两个包。使用 `otlp.New` 创建导出器，将其传给 `otel.NewProvider`，再用 `otel.NewRecorder(provider, signals.Observe)` 替换原有录制器，保留日志和指标。所有请求及后台任务退出后，在独立的超时上下文中依次调用 `provider.ForceFlush` 和 `provider.Shutdown`。
-- OTLP 接收地址要包含完整路径，例如 `http://127.0.0.1:4318/v1/traces`。明文 HTTP 只支持数字回环 IP，其他地址使用 HTTPS。该导出器只发送链路，指标与日志仍走各自通道。批量导出队列有容量上限，采集器长期不可用时可能丢失部分链路。
+普通 HTTP 入口会校验以下两个关联头。重复或格式不合法时返回 400。关联标识不能用作身份凭证。
+
+| 请求头 | 可接受的值 |
+| --- | --- |
+| `X-Request-ID` | 1 至 128 个 ASCII 字母、数字或 `_.:-` |
+| `traceparent` | W3C 版本 `00`，小写十六进制，Trace ID 和 Span ID 均非零，采样标志为 `00` 或 `01` |
+
+即使 `sampled=false`，操作也会计入指标并写入结构化日志。比较两者时注意单位，日志 `duration_us` 用微秒，Prometheus 直方图用秒。框架日志只记录限定字段。记录业务原因时，可用 `telemetry.Current(ctx).RequestID` 取得请求编号，或用 `telemetry.Correlate(ctx, log)` 创建仅供当前请求使用的日志实例。正文和自定义属性要自行脱敏，避免记录原始负载、口令或数据库连接串。
+
+将链路导出到 OpenTelemetry Collector 时，需要引用含 `telemetry/otel` 和 `telemetry/otlp` 的完整框架模块。默认骨架随附的精简运行时不含这两个包。
+
+1. 用 `otlp.New` 创建导出器，填写含完整路径的接收地址，例如 `http://127.0.0.1:4318/v1/traces`。只有数字回环 IP 可以使用明文 HTTP，其他地址须用 HTTPS。
+2. 将导出器传给 `otel.NewProvider`，用 `otel.NewRecorder(provider, signals.Observe)` 替换原录制器。OTLP 导出器只发送链路，保留 `signals.Observe` 可继续记录日志和指标。
+3. 等请求和后台任务全部退出，在独立的超时上下文中依次调用 `provider.ForceFlush` 和 `provider.Shutdown`。批量导出队列容量有限，采集器长期不可用时可能丢失部分链路。
 
 ## 队列与异常关联
 
-使用 `telemetry.NewReportingSignals(log, report)` 开启异常分类。传入 nil 回调可只记日志与指标。将 `signals.Observe` 传入录制器，并在进程内复用同一份 signals。已有 `NewSignals` 的指标输出保持不变。
+跨进程追踪任务时，生产端用 `telemetry.Job` 构造消息，消费端用 `rec.JobHandler` 包装处理器。两端必须使用相同的消息格式。模板的字符串任务已接入，普通注册任务需单独配置。
 
-- 用 `telemetry.Correlate(ctx, log)` 获取带有效关联字段的业务日志实例。只在当前请求内使用，日志正文和自定义属性仍由应用负责脱敏。
-- 在写入请求追踪上下文的中间件内安装 `web.ReportFailures(signals)`。它观察处理函数返回的错误和向外传播的 panic，排除 HTTP 4xx 错误和正常取消。仅返回 500 状态码且错误为空时不会产生异常事件。
-- 普通任务首次发送时调用 `rec.PublishJob(ctx, publisher, message)`，消费端使用 `rec.JobHandler(signals.GuardJob(handle))`。原请求截止时间不会传到消费者，采样决定和请求编号会保留。按消息内容去重的存储应复用首次构造的完整信封，重新调用 PublishJob 会产生新的跨度 ID。
-- 在需要捕获失败的业务边界调用 `signals.Guard(ctx, "sql", run)`。错误原样返回，panic 继续向上传播。同一处错误仅包装一次，避免多次统计。回调同步执行，应快速返回。
+需要区分异常类型时，调用 `telemetry.NewReportingSignals(log, report)`，把 `signals.Observe` 传给录制器，在进程内复用同一份 `signals`。回调同步执行，应尽快返回。只需日志和指标时，`report` 可传 `nil`。原有 `NewSignals` 的指标输出不变。
 
-新增 `hf_exceptions_total` 按固定的 role 和 kind 分类，kind 取值为 error、timeout、permanent 和 panic。未采样的操作也参与统计。用 `sum by (role, kind) (rate(hf_exceptions_total[5m]))` 查看各角色的异常速率。需要错误归组、性能事务或定时任务监控时，可选用 [Sentry 独立组件](sentry.md)。
+| 位置 | 如何接入 | 注意事项 |
+| --- | --- | --- |
+| HTTP 入口 | 在已写入追踪上下文的中间件内安装 `web.ReportFailures(signals)` | 观察返回错误和向外传播的 panic，排除 HTTP 4xx 和正常取消。仅返回 500 且错误为空时不会产生异常事件 |
+| 普通任务 | 首次发送用 `rec.PublishJob(ctx, publisher, message)`，消费端用 `rec.JobHandler(signals.GuardJob(handle))` | 保留采样决定和请求编号，不传递原请求的截止时间 |
+| 业务操作 | 在需要捕获失败的边界调用 `signals.Guard(ctx, "sql", run)` | 原样返回错误，继续传播 panic。同一处错误只包装一次，避免重复统计 |
+
+若存储按消息内容去重，重投时复用首次构造的完整信封。重新调用 `PublishJob` 会生成新的跨度 ID。
+
+异常计数器 `hf_exceptions_total` 按 `role` 和 `kind` 分类，`kind` 可取 `error`、`timeout`、`permanent` 或 `panic`。未采样的操作也参与统计。用 `sum by (role, kind) (rate(hf_exceptions_total[5m]))` 查看各角色的异常速率。需要错误归组、性能事务或定时任务监控时，可接入 [Sentry 独立组件](sentry.md)。

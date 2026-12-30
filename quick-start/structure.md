@@ -2,42 +2,51 @@
 
 [开发手册](../README.md) · [快速入门](overview.md) · [命令行](cli.md)
 
+想改问候语的格式，打开 `modules/service_greeting/entry.go`。想知道请求为什么会进入这个文件，在项目根目录运行 `hf explain 'POST /services/greeting'`。业务逻辑写在 `modules/` 里，HF 根据其中的声明生成 `wired/` 下的装配代码，把入口和依赖连起来。
+
 ## 应用文件
 
-用 `hf new --preset minimal hello example.org/hello` 创建应用，再执行 `hf make service greeting hello`。打开 `hello` 可以看到下面这些文件。
+这里沿用[问候服务](overview.md)。如果还没有这个项目，在框架仓库外执行下面两条命令。第二条命令末尾的 `hello` 指定要修改的项目目录。
 
-| 路径 | 作用 | 什么时候修改 |
-| --- | --- | --- |
-| `AGENTS.md` | 面向编程助手的项目指南，说明当前项目的开发和验证流程 | 项目约定、功能或验证方式变化时 |
-| `main.go` | 创建应用，将命令行参数交给内核 | 需要自定义进程入口时 |
-| `modules/app/base.go` | 首页、默认配置、健康检查和应用信息 | 定制首页、公共配置或就绪检查时 |
-| `modules/service_greeting/entry.go` | 请求类型、服务实现和入口适配函数 | 实现问候服务的业务规则时 |
-| `modules/hfrpc/`、`modules/hfjobs/` | 多个服务共用的 RPC 服务端、任务注册表 | 需要自定义共享入口时，注意保留注入依赖 |
-| `config/` | 应用默认值和环境配置 | 按环境设置业务参数时 |
-| `wired/zz_hyperf.gen.go`、`wired/manifest.json` | 生成的装配代码和声明清单 | 由 `hf generate` 更新 |
-| `framework/` | 随应用提供的 Go 运行时 | 整体升级运行时或改用固定模块依赖时 |
-| `main_test.go` | 用内存请求检查应用启动及内置入口 | 加入业务测试时 |
-| `dist/app`、`dist/SHA256SUMS` | `hf build` 输出的程序和校验清单 | 部署时一起取用，重建时可[覆盖已校验的旧产物](cli.md#覆盖构建) |
+~~~sh
+hf new --preset minimal hello example.org/hello
+hf make service greeting hello
+~~~
 
-`hf build` 和 [`hf run`](cli.md#从源码运行应用) 通过临时 Go overlay 给程序加入[帮助、命令清单、版本和路由查询](cli.md#部署环境的只读查询)，不会在应用根目录生成额外源码。`go run .` 走原有的 `main.go`，可用于开发时调用业务命令。
+| `hello/` 下的路径 | 何时打开它 |
+| --- | --- |
+| `modules/service_greeting/entry.go` | 修改问候服务的请求类型、业务规则或各入口的参数处理 |
+| `modules/app/base.go` | 定制首页、公共配置、健康检查、就绪检查或应用信息 |
+| `config/` | 设置应用默认值，按环境覆盖配置 |
+| `modules/hfrpc/`、`modules/hfjobs/` | 定制多个服务共用的 RPC 服务端或任务注册表，保留其他入口需要的注入依赖 |
+| `main.go` | 查看应用如何创建，以及命令行参数如何交给内核 |
+| `main_test.go` | 查看应用启动和内置入口的内存测试，添加业务测试 |
+| `AGENTS.md` | 查看给编程助手的项目指南，开发约定或验证流程变化时同步更新 |
+| `wired/zz_hyperf.gen.go`、`wired/manifest.json` | 排查生成的装配代码和声明清单。修改源码声明后用 `hf generate .` 更新 |
+| `framework/` | 核对随附的 Go 运行时，或[切换到固定模块版本](install.md#升级和回退) |
+| `dist/app`、`dist/SHA256SUMS` | 执行 `hf build` 后才会出现。部署时一起取用，重建时可[覆盖已校验的产物](cli.md#覆盖构建) |
+
+提交应用时，一并提交生成的装配文件和模块依赖清单。默认项目的 `go.mod` 用 `replace` 指向 `./framework`，因此也要保留这个目录。
 
 ## 一次请求的执行过程
 
-以 `POST /services/greeting` 为例。
+应用启动时，`main.go` 调用 `wired.Build()` 装配配置、共享依赖、监听器和路由。运行 `go run . serve` 时，`kernel.Run` 收到 `serve` 参数，启动 HTTP 服务。
 
-1. `wired.Build()` 装配配置、共享依赖、监听器和路由。`kernel.Run` 根据传入的 `serve` 参数启动 HTTP 服务。
-2. 请求进入匹配的路由。框架给本次调用创建独立上下文和依赖作用域。生成的适配函数取出共享的 `Processor` 与本次调用的 `*Call`。
-3. `HTTP` 从请求体读取 `Input`，再调用 `Service.Execute`。成功时把 `Output` 编码为 JSON，输入不符合业务规则时返回错误。
-4. 请求返回后释放本次调用的资源。应用级资源保留至[停机](../core/lifecycle.md)。
+以 `POST /services/greeting` 为例，请求到达后会经过以下步骤。
 
-要查看应用具体会选中哪个实现，可执行 `hf explain 'POST /services/greeting'`。修改函数声明或依赖关系后，先运行 `hf generate .`。
+1. 路由匹配成功，框架为这次调用创建独立的上下文和依赖作用域。
+2. 生成的适配函数把共享的 `Processor` 和本次调用专用的 `*Call` 传给 `HTTP`。
+3. `HTTP` 把请求体读入 `Input`，调用 `Service.Execute`。成功时，它把 `Output` 编码为 JSON。如果服务拒绝空白文本，它就返回 422。
+4. 请求结束时，框架释放本次调用的资源。共享服务等应用级资源一直保留到[应用停机](../core/lifecycle.md)。
+
+想核对依赖的生命周期，查看 `NewService` 上的 `//hyperf:bind Processor` 和 `NewCall` 上的 `//hyperf:provide scoped`。前者指定接口实现，后者限定每次调用各用一份实例。详见[依赖注入](../core/di.md)。
 
 ## 添加业务包
 
-运行 `hf make listener note` 后，在 `modules/listener_note/entry.go` 修改事件和监听器。中间件、请求和切面采用同样的目录规则，见[四类生成器的用法](generators.md)。可用 `hf describe listeners` 核对监听器，也可用 `hf describe aspects` 查看 weave 声明。
+需要 HF 扫描声明的包放在 `modules/` 下，同一个包的函数和类型可以分散在多个 Go 文件里。纯计算逻辑和协议类型可以放在普通 Go 包中，由业务模块导入。一组服务要供多个项目复用时，可以做成[独立组件](../core/components.md)。
 
-[编译期切面](../core/aop-examples.md)的绑定与目标放在同一个包。可复用的切面函数可以放在独立策略包。`hf aop gen` 创建的 `aop_<名称>_hook.go` 是可编辑的业务源码。编译器生成的入口只用于本次构建。用 `hf aop preview` 阅读入口，按需用 `hf aop sync` 将快照写回源码注释。
+例如，在应用根目录执行 `hf make listener note`，然后修改 `modules/listener_note/entry.go` 中的事件和监听器。用 `hf describe listeners` 检查注册结果。中间件、请求和切面的目录命名遵循[同样的规则](generators.md)。手动修改声明或依赖关系后，运行 `hf generate .`。
 
-把直接参与装配的业务包放在 `modules/` 下。模块内的函数和类型允许拆到多个 Go 文件中。纯计算、协议类型等不需要框架扫描的代码也可以放在普通 Go 包中，由业务模块导入。跨项目复用的一组服务可以做成[独立组件](../core/components.md)。
+使用 weave 时，`hf describe aspects` 能列出切面声明。使用[编译期切面](../core/aop-examples.md)时，把绑定和目标放在同一个包，复用的切面函数可以单独放在策略包。`hf aop gen` 创建的 `aop_<名称>_hook.go` 可以直接编辑。编译器生成的入口只在本次构建中生效，用 `hf aop preview` 查看，按需用 `hf aop sync` 把快照写入源码注释。
 
-提交应用时一并提交生成文件和模块依赖清单。采用随附运行时的应用需要保留 `framework/`，因为 `go.mod` 会引用它。
+`hf build` 和 [`hf run`](cli.md#从源码运行应用) 通过临时 Go overlay 加入[帮助、命令清单、版本和路由查询](cli.md#部署环境的只读查询)，应用根目录不会多出源码文件。`go run .` 直接使用原有的 `main.go`，适合调用业务命令。

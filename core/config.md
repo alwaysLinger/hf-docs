@@ -2,11 +2,13 @@
 
 [开发手册](../README.md) · [依赖注入](di.md) · [生命周期](lifecycle.md)
 
-组件用 `ConfigProvider` 提供默认值，部署环境用 JSON 文件和环境变量调整参数。业务服务可以读取 `*config.Repository`，也可以直接注入已经解码和校验的结构体。
+把组件的默认值写在 `ConfigProvider`，各环境的差异留给 JSON 文件和环境变量。字段固定时，建议把配置解码成结构体，在启动时检查类型和取值范围。需要按路径动态取值时，可注入 `*config.Repository`。
 
 ## 给组件声明默认值
 
-在用 `hf new --preset minimal demo example.org/demo` 创建的应用中，新建 `modules/mailer/entry.go`。示例为邮件组件指定重试次数和间隔。`path=components.mailer` 将返回的整个对象放到该路径下，`//hyperf:options` 从同一路径读取数据。
+邮件组件默认最多重试 3 次，间隔 250 毫秒。用 `hf new --preset minimal demo example.org/demo` 创建应用，在 `demo/modules/mailer/entry.go` 中写入以下代码。
+
+`path=components.mailer` 把返回的整个对象放到指定路径。`//hyperf:options` 从同一路径读取配置并注入 `*Options`。
 
 ~~~go
 package mailer
@@ -64,7 +66,14 @@ go run . mailer info
 HF_CFG__COMPONENTS__MAILER__LIMIT=5 go run . mailer info
 ~~~
 
-两次分别输出 `limit=3 retry=250ms` 和 `limit=5 retry=250ms`。把环境变量改成 `256` 会超出 `uint8` 的范围，改成 `0` 会触发 `Validate`，两种情况都会阻止应用启动。
+在同一条命令前换用不同的环境变量，观察应用能否启动。
+
+| `HF_CFG__COMPONENTS__MAILER__LIMIT` | 结果 |
+| --- | --- |
+| 未设置 | `limit=3 retry=250ms` |
+| `5` | `limit=5 retry=250ms` |
+| `256` | 超出 `uint8` 的范围，解码失败 |
+| `0` | 类型正确，但不符合 `Validate` 中的重试规则，启动失败 |
 
 ## 选择配置提供器
 
@@ -78,21 +87,27 @@ HF_CFG__COMPONENTS__MAILER__LIMIT=5 go run . mailer info
 
 `path=` 可以放在任一签名的配置声明中。省略时将返回对象合并到根。路径最多 32 段，各段使用小写 `snake_case`，以英文字母开头。顶层的 `dependencies`、`commands`、`aspects`、`listeners`、`annotations` 和 `publish` 属于保留键。服务、命令和监听器请用对应的 Go 声明注册。
 
-数字表示优先级，默认 `0`。数值大的提供器先执行，同优先级按包导入路径和文件名排序，再按文件内的声明顺序执行。多个提供器的对象递归合并，列表依次追加，重复标量收集成列表。例如先后给同一路径提供 `3` 和 `5`，得到 `[3,5]`，不能直接解码成整数。需要覆盖默认值时，应使用下面的环境配置层。
+优先级默认为 `0`，数值越大越早执行。优先级相同时依次按包导入路径、文件名和文件内的声明顺序执行。
+
+多个提供器返回相同的键时，对象递归合并，列表依次追加，重复标量收集成列表。例如两个提供器先后给出 `limit=3` 和 `limit=5`，结果是 `[3,5]`，无法直接解码为整数。要把重试次数改成 5，请使用环境配置覆盖默认值。
 
 声明了 `path=` 或使用带错误返回值的签名后，生成器会提供 `wired.BuildContext(ctx)`。应用可以传入有期限的启动上下文，`wired.Build()` 仍可直接使用。加载器按顺序执行，遇到错误即终止。提供器应主动响应取消并释放临时资源。返回错误的诊断隐藏原错误文本，调用方仍可用 `errors.Is` 或 `errors.As` 识别原因。启动上下文的有效期见[生命周期](lifecycle.md)。
 
 ## 按环境覆盖配置
 
-在一个本地配置提供器上写 `//hyperf:config profile` 即可启用。可以和优先级、路径组合使用。应用内只允许一个声明启用 `profile`，外部组件无法替应用启用。未启用时，装配器只加载 Go 提供器的默认值，内核仍读取专用运行参数。
+在一个本地配置提供器上写 `//hyperf:config profile`，即可启用环境配置。可以同时指定优先级和挂载路径。每个应用只允许一处声明 `profile`，外部组件不能代为启用。未启用时，装配器只加载 Go 提供器的默认值，内核仍读取专用运行参数。
 
-启用后按下列顺序加载，后面的层覆盖前面的值。
+配置按下表从上到下加载。默认目录为 `config/`，默认环境为 `local`，可用 `HF_CONFIG_DIR` 和 `HF_ENV` 分别指定。
 
-1. 合并 Go 配置提供器的默认值。
-2. 加载 `config/app.json`，再按当前装配清单加载可选的[组件配置](components.md) `config/components/<挂载路径>.json`，最后加载 `config/<环境名>.json`。`HF_CONFIG_DIR` 可以指定其他目录，`HF_ENV` 默认为 `local`。app.json 和环境文件都需要存在，没有额外设置的文件可写入 `{}`。
-3. 用 `HF_CFG__` 变量覆盖已声明的标量。将路径转为大写，每段用双下划线连接。
-4. 如果声明了 `hf_deployment.secret_files`，从 `HF_SECRETS_DIR` 指定的绝对路径读取对应的挂载文件。
-5. 内核读取 `HF_HTTP_ADDR`、`HF_HTTP_MAX_JSON_BYTES` 和 `HF_SHUTDOWN_GRACE`，优先使用这些专用变量。`serve HOST:PORT` 仅改变该次监听地址。
+| 来源 | 生效规则 |
+| --- | --- |
+| Go 配置提供器 | 按优先级合并默认值 |
+| `app.json` | 提供整个应用的通用配置。文件必需，无额外设置可写 `{}` |
+| `components/<挂载路径>.json` | 按当前装配清单读取已发布的[组件配置](components.md)，文件可省略 |
+| `<环境名>.json` | 覆盖当前环境的设置。文件必需，无额外设置可写 `{}` |
+| `HF_CFG__` 环境变量 | 覆盖已有标量。路径各段转为大写，用双下划线连接 |
+| `hf_deployment.secret_files` | 从 `HF_SECRETS_DIR` 指定的绝对路径读取挂载密钥，每个键只允许一个来源 |
+| 内核运行参数 | 优先使用 `HF_HTTP_ADDR`、`HF_HTTP_MAX_JSON_BYTES`、`HF_SHUTDOWN_GRACE`。`serve HOST:PORT` 只改变本次监听地址 |
 
 例如在 `config/local.json` 的根对象中加入以下 `components` 配置，保留原有其他键。
 
@@ -104,11 +119,13 @@ HF_CFG__COMPONENTS__MAILER__LIMIT=5 go run . mailer info
 }
 ~~~
 
-重新运行 `go run . mailer info` 得到 `limit=3 retry=1s`。配置文件的对象递归合并，其余值整体替换，显式 `null` 会保留键并将值设为 `nil`。修改文件后需要重新启动应用。
+重新运行 `go run . mailer info`，会看到 `limit=3 retry=1s`。这里只改了间隔，重试次数保留原值。JSON 文件之间递归合并对象，其他值整体替换。显式的 `null` 会保留键并把值设为 `nil`。修改文件后重启应用才能生效。
 
-- JSON 文件应为常规 UTF-8 文件，每个不超过 1 MiB。根值为对象，各层键名使用小写 `snake_case`，不允许重复键。环境名以小写字母开头，可包含小写字母、数字、下划线和连字符，最长 64 个字符，不能使用 `app`。
-- `HF_CFG__` 变量按已有值的类型解析，仅覆盖已声明的标量。布尔值只接受 `true` 或 `false`。整数使用规范十进制。未知变量、数组及数组元素、对象和 `null` 不会被覆盖。加载器不会自动读取 `.env`。
-- 挂载密钥需要唯一的空字符串占位符，例如 `mailer.token` 对应文件名 `mailer.token`。不得再设置同路径的 `HF_CFG__` 变量。`hf_deployment` 还需要配置 `drain_delay` 和 `termination_grace`，参见[关闭时间预算](lifecycle.md)。避免将凭据写入源码、配置仓库或日志。
+配置文件必须是 UTF-8 常规文件，每个不超过 1 MiB。根值为对象，各层键名使用小写 `snake_case`，不得重复。环境名以小写字母开头，只能包含小写字母、数字、下划线和连字符，最长 64 个字符，且不能使用 `app`。
+
+`HF_CFG__` 变量按原值的类型解析。布尔值只接受 `true` 或 `false`，整数使用规范十进制。加载器忽略未知变量，不会覆盖数组及其元素、对象或 `null`，也不会自动读取 `.env`。
+
+挂载密钥时，先把对应的配置值设为空字符串。例如，配置路径 `mailer.token` 对应文件 `$HF_SECRETS_DIR/mailer.token`。每个路径只能登记一次，也不能同时设置 `HF_CFG__MAILER__TOKEN`，即使环境变量的值为空也会报错。启用 `hf_deployment` 时还要配置 `drain_delay` 和 `termination_grace`，参见[关闭时间预算](lifecycle.md#关闭时间预算)。请勿把凭据写进源码、配置仓库或日志。
 
 ## 读取和校验配置
 
@@ -118,6 +135,8 @@ HF_CFG__COMPONENTS__MAILER__LIMIT=5 go run . mailer info
 
 解码完成后会调用顶层指针的 `Validate() error`。可用 `errors.Is(err, config.ErrInvalidOptions)` 识别配置错误，用 `errors.As` 读取 `*config.OptionsError` 的 `Path` 和 `Reason`。自定义错误标记也可以用 `errors.Is(err, ErrRetryPolicy)` 检查。
 
-需要按路径读取时，在构造函数或入口注入 `repo *config.Repository`。`repo.Get("components.mailer.limit", 3)` 在路径缺失时返回默认值，已存在的 `nil` 会原样返回。`repo.Has("components.mailer.limit")` 检查路径是否存在。`repo.Set` 更新当前仓库，不会改写既有结构体快照。可用 `config.Decode[Options](repo, "components.mailer")` 重新解码。
+需要按路径取值时，在构造函数或入口注入 `repo *config.Repository`。例如，`repo.Get("components.mailer.limit", 3)` 只在路径缺失时返回 `3`。键存在且值为 `nil` 时，返回的仍是 `nil`。可用 `repo.Has("components.mailer.limit")` 检查路径是否存在。
+
+`repo.Set` 更新的是当前仓库，已经注入的结构体保留原值。要取得新的快照，请调用 `config.Decode[Options](repo, "components.mailer")`。
 
 `hf generate` 和 `hf check` 只检查装配。`hf doctor` 可预检部署文件和运行参数，不会执行提供器、构造器或自定义校验。部署前应使用目标环境的实际配置启动应用。

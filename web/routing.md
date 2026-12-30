@@ -1,25 +1,19 @@
 # 路由
 
-[开发者手册](../README.md) · [请求](request.md) · [响应](response.md) · [中间件](middleware.md)
+[开发手册](../README.md) · [请求](request.md) · [响应](response.md) · [中间件](middleware.md)
 
-用 `//hyperf:route` 公开一个处理函数。需要按名称生成链接、统一添加前缀或给一组路由配置中间件时，在同一应用中提供 `*web.Router`。两种入口都接收标准库的 `*http.Request`。
-
-## 定制默认首页
-
-用当前版本的 `hf new` 创建项目后，`GET /` 返回 `{"method":"GET","message":"Hi, HF."}`。最小预设和服务预设的处理函数位于 `modules/app/base.go`，订单示例的处理函数位于 `modules/transport/`。修改已有的 `//hyperf:route GET /` 处理函数即可定制首页。不要为相同方法和路径再注册一个处理函数。同步修改项目根目录中针对首页响应的测试。
-
-首页只匹配根路径。没有匹配的路径仍返回 HTTP 404，健康检查继续使用 `/healthz`。
+给处理函数加上 `//hyperf:route` 就能注册一个 HTTP 接口。需要按名称生成链接、给一组接口加前缀或共用中间件时，可以在同一应用里再提供一个 `*web.Router`。两种方式都用标准库的 `*http.Request` 接收请求。
 
 ## 注册第一个接口
 
-以下 Web 示例可以逐个放入 `minimal` 项目的 `modules/app` 包。先[安装 hf](../quick-start/install.md)，再到工作目录运行以下命令。目标目录 `shop` 应尚未创建。
+[安装 hf](../quick-start/install.md) 后，选择一个尚无 `shop` 子目录的工作目录，创建最小应用。
 
 ~~~bash
 hf new --preset minimal shop example.com/shop
 cd shop
 ~~~
 
-创建 `modules/app/products.go`。请求对象是第一个参数，后面的 `*Application` 由容器注入，来自模板的 `base.go`。
+本章的 Web 示例都放在 `modules/app` 包中。新建 `modules/app/products.go`，让 `GET /products/42` 返回应用名和商品编号。处理函数的第一个参数是请求，后面的 `*Application` 由容器注入，定义见模板的 `base.go`。
 
 ~~~go
 package app
@@ -41,7 +35,7 @@ func Product(r *http.Request, app *Application) (web.Response, error) {
 }
 ~~~
 
-修改路由声明或注入参数后，在应用根目录重新生成装配代码，再启动服务。
+在应用根目录生成装配代码，查看路由声明和依赖，再启动服务。
 
 ~~~bash
 hf generate .
@@ -50,13 +44,28 @@ hf explain 'GET /products/{id}' .
 go run . serve 127.0.0.1:19503
 ~~~
 
-另开终端请求 `curl -i http://127.0.0.1:19503/products/42`。应收到 200，响应包含 `"id":42`。将编号换成 `abc` 会得到 400。`hf explain` 使用声明中的模板路径，实际请求使用具体编号。
+`hf explain` 接收声明中的路径模板，发请求时要把 `{id}` 换成具体编号。在另一个终端试试这两个请求。
 
-`hf describe routes` 适合从路径找到声明位置。若部署目录只有二进制，用 `./dist/app describe routes --json` 查看构建时的路由清单。也可加 `--path /products --method GET` 只查该路径及其子路径的 GET 路由。两种查询都只覆盖 `//hyperf:route`，下面通过 `web.Router` 在运行时挂载的分组需用实际请求验证。详见[路由筛选与输出](../quick-start/cli.md#查看命令与装配)。
+~~~bash
+curl -i http://127.0.0.1:19503/products/42
+curl -i http://127.0.0.1:19503/products/abc
+~~~
+
+第一个请求返回 200，正文包含 `"id":42`。第二个请求也能匹配路由，但 `abc` 无法解析为整数，处理函数返回 400。后续修改路由声明或注入参数时，按 Ctrl+C 停止服务，重新执行 `hf generate .` 和启动命令。
+
+用 `hf describe routes` 可从路径找到源码位置。部署目录里只有二进制时，用 `./dist/app describe routes --json` 查看构建时的清单。两者都可加 `--path /products --method GET` 筛选该路径及其子路径的 GET 路由。
+
+清单只包含 `//hyperf:route` 声明，通过 `web.Router` 在运行时挂载的路由要发请求验证。详见[路由筛选与输出](../quick-start/cli.md#查看命令与装配)。
+
+## 定制默认首页
+
+当前版本的 `hf new` 已注册 `GET /`，默认返回 `{"method":"GET","message":"Hi, HF."}`。直接修改已有的 `//hyperf:route GET /` 处理函数，并同步调整项目根目录的首页响应测试。重复注册同一方法和路径会导致冲突。
+
+最小预设和服务预设的首页在 `modules/app/base.go`，订单示例的首页在 `modules/transport/`。首页只匹配根路径，其他未匹配的路径仍返回 404。健康检查继续使用 `/healthz`。
 
 ## 命名路由和反向生成链接
 
-将以下代码保存为 `modules/app/shop.go`。`NamedGroup` 为组内路由统一加上 `/shop`。`Router.URL` 直接生成站内相对地址，便于入口路径变化时同步更新链接。
+假设首页要把用户引到某件商品的详情页。给目标路由命名为 `shop.show`，跳转时只需传入商品编码和查询参数。将下面的代码保存为 `modules/app/shop.go`。
 
 ~~~go
 package app
@@ -99,16 +108,24 @@ func Featured(_ *http.Request, rt *web.Router) (web.Response, error) {
 }
 ~~~
 
-重新生成并重启后，访问 `/featured` 将得到 302，`Location` 为 `/shop/A%2042?from=home`。跟随重定向会看到 `A 42`。请求中的 `PathValue` 保留转义，处理文本时只解码一次。向 `URL` 传入原始文本，提前转义会导致百分号再次编码。多传或漏传参数、空值、点段、斜杠或反斜杠都会返回错误。
+`NamedGroup` 为组内路由加上 `/shop` 前缀。`Router.URL` 按名称生成站内相对地址，以后调整前缀时，跳转代码无需跟着改。
+
+重新生成并重启后，访问 `/featured` 会收到 302，`Location` 为 `/shop/A%2042?from=home`。用 `curl -L http://127.0.0.1:19503/featured` 跟随重定向，结果应为 `A 42`。
+
+生成链接时给 `URL` 传原文 `A 42`，提前转义会让百分号再次编码。读取时 `r.PathValue("sku")` 保留转义，用 `url.PathUnescape` 解码一次即可。
+
+每个参数值必须能独占一段路径。多传、漏传、传入空值、`.`、`..` 或含斜杠、反斜杠的值都会报错。
 
 ## 路由匹配规则
 
-| 场景 | 行为 |
+| 场景 | 匹配规则 |
 | --- | --- |
-| 动态路径 | `{id}` 必须占满一个非空段。同一路径中不允许重复参数名。可选段应拆成多条路由，格式检查放在处理函数中 |
-| 普通路由 | 相同方法下 `/users/{id}` 和 `/users/{name}` 冲突。若同时使用 `/users/list` 与 `/users/{id}`，在 `web.NewServer` 的路由切片中应先放静态路径 |
-| 命名路由 | 同名或同方法下存在重叠路径时构造失败，与已有路由重叠时挂载失败。可使用 `/users/by-id/{id}` 和 `/users/list` 避免歧义 |
-| 请求方法 | 显式 `HEAD` 优先，否则可回退到 `GET`。路径匹配但方法不匹配时返回 405 和 `Allow`，找不到路径时返回 404 |
-| 路径分组 | `web.Group` 和 `web.NamedGroup` 直接拼接路径，前缀末尾和子路径开头只留一个斜杠。`/shop` 与 `/shop/` 不等价 |
+| 动态路径 | `{id}` 必须独占一个非空段，参数名在同一路径中不能重复。可选段要拆成多条路由，参数格式由处理函数检查 |
+| 普通路由 | 同一方法下，`/users/{id}` 与 `/users/{name}` 冲突。要让 `/users/list` 与 `/users/{id}` 并存，应在 `web.NewServer` 的路由切片中先放静态路径 |
+| 命名路由 | 名称相同或同一方法下路径重叠时，构造路由器会失败。与已有路由重叠时，挂载会失败。可改用 `/users/by-id/{id}` 与 `/users/list` |
+| 请求方法 | 优先匹配显式声明的 `HEAD`，找不到时回退到 `GET`。路径存在但方法不匹配时返回 405 和 `Allow`，路径不存在时返回 404 |
+| 路径分组 | `web.Group` 和 `web.NamedGroup` 原样拼接前缀与子路径。两者交界处应只写一个斜杠。`/shop` 与 `/shop/` 是两条路径 |
 
-在已有 Go 服务中，也可以直接把 `web.NewServer` 返回的 `*web.App` 用作 `http.Handler`。传入 `web.Options` 时需要事件分发器（如同模块 `event` 的 `event.New()`）和正数 `MaxJSONBytes`。要合并命名路由，先用 `rt.Mount(opts)` 取得新配置，再调用 `web.NewServer`。通过 `hf` 生成的应用会自动完成这两步。
+已有 Go 服务可把 `web.NewServer` 返回的 `*web.App` 当作 `http.Handler` 使用。`web.Options` 需要事件分发器（如 `event.New()`）和正数 `MaxJSONBytes`。
+
+有命名路由时先调用 `rt.Mount(opts)`，将返回的新配置交给 `web.NewServer`。用 `hf` 生成的应用会自动完成这两步。

@@ -1,12 +1,16 @@
 # ORM 模型与关联
 
-[开发者手册](../README.md) · [查询与事务](database.md) · [数据库迁移](migrations.md) · [缓存](cache.md)
+[开发手册](../README.md) · [查询与事务](database.md) · [数据库迁移](migrations.md) · [缓存](cache.md)
 
-`database.Model[T]` 描述表与列如何映射到 Go 值。`orm.Model[T, K]` 在仓储外提供按主键操作、软删除、事件和变更追踪。`T` 是行类型，`K` 是可比较的主键类型。模型可共享，执行查询时再传入连接池或事务。
+如果商品下架后仍要保留历史记录，可以给模型配置软删除。普通查询会自动隐藏已删除的商品，查看历史时再显式包含它们。
+
+这里用到两种模型。`database.Model[T]` 描述表和列如何映射到 Go 值。`orm.Model[T, K]` 在仓储上提供按主键操作、软删除、事件和变更追踪。`T` 是一行数据的类型，`K` 是可比较的主键类型。模型可以共享，执行操作时再传入连接池或事务。
 
 ## 创建带软删除的模型
 
-先完成[商品应用](database.md)的模型生成和[建表](migrations.md)。示例中的 `models.Product` 包含 `ID`、`CategoryID`、`Title` 和 `DeletedAt` 四个字段。在 `modules/app/product_model.go` 中将 `deleted_at` 配置为软删除列，并增加一个演示命令。
+先完成[商品应用](database.md#准备商品应用)的模型生成、[建表](migrations.md#注册迁移命令)和[列表命令](database.md#查询与分页)。生成的 `models.Product` 有 `ID`、`CategoryID`、`Title` 和 `DeletedAt` 四个字段。
+
+在 `modules/app/product_model.go` 中配置软删除并添加一条演示命令。`DeletedAt` 指定删除时间列，`Deleted` 判断记录是否已删除，`Mark` 负责设置或清除删除时间。三项必须一起配置。若全部省略，`Delete` 会物理删除记录。
 
 ~~~go
 package app
@@ -57,7 +61,7 @@ func AddProduct(ctx context.Context, _ []string, db *sql.DB) (string, error) {
 }
 ~~~
 
-在空的开发表中运行一次以下命令。再次运行 `products add` 会遇到重复主键。实际应用应分配唯一编号，并根据[事务结果](database.md)决定是否重试。
+确认开发库的商品表为空，再运行以下命令。
 
 ~~~bash
 hf generate .
@@ -65,55 +69,22 @@ go run . products add
 go run . products list
 ~~~
 
-`products.Find(ctx, db, 42)` 可按主键读取。`products.Delete(ctx, tx, 42)` 会写入删除时间，普通 `Find` 返回 `sql.ErrNoRows`，`List` 在分页前过滤已删除行。需要查看历史数据时调用 `products.WithDeleted().Find(ctx, db, 42)`。恢复操作使用 `products.Restore(ctx, tx, 42)`，在事务内执行。省略全部三个软删除选项时，`Delete` 会物理删除记录。
+`products add` 应输出 `created 42`，`products list` 的结果应包含 `茶杯`。再次执行 `products add` 会遇到重复主键。实际应用应分配唯一编号，并根据[事务结果](database.md#显式事务)决定是否重试。
 
-## 在测试中批量创建商品
+| 操作 | 商品 42 的状态 |
+| --- | --- |
+| `products.Find(ctx, db, 42)` | 能读到刚创建的商品 |
+| `products.Delete(ctx, tx, 42)` | 写入删除时间。普通 `Find` 返回 `sql.ErrNoRows`，`List` 在分页前排除该记录 |
+| `products.WithDeleted().Find(ctx, db, 42)` | 能查看已删除的记录。`WithDeleted` 只改变模型副本的查询范围 |
+| `products.Restore(ctx, tx, 42)` | 清除删除时间，普通查询可再次读到该商品 |
 
-在同一商品应用的 `modules/app/products_test.go` 中加入下面的辅助函数。使用独立测试库，先建好表，确保编号 101 至 103 可用。运行 `go list github.com/hyperf/hf/hftest/factory` 可确认当前依赖包含[测试工厂](../quick-start/testing.md#准备可复现的测试数据)。
-
-~~~go
-package app
-
-import (
-    "context"
-    "database/sql"
-
-    "example.com/inventory/models"
-    "github.com/hyperf/hf/data"
-    "github.com/hyperf/hf/hftest/factory"
-)
-
-func createProducts(ctx context.Context, db *sql.DB) data.Outcome {
-    products, err := productModel()
-    if err != nil {
-        return data.Outcome{State: data.NotStarted, Err: err}
-    }
-    base := factory.New(func(id uint64) models.Product {
-        return models.Product{ID: id, CategoryID: 7, Title: "茶杯"}
-    })
-    rows, err := base.MakeMany(101, 3)
-    if err != nil {
-        return data.Outcome{State: data.NotStarted, Err: err}
-    }
-    return data.Within(ctx, db, func(tx *data.Scope) error {
-        return factory.CreateMany(ctx, tx.Nested, rows, products.Create)
-    })
-}
-~~~
-
-在测试里调用 `out := createProducts(t.Context(), db)`。预期 `out.State == data.Committed` 且 `out.Err == nil`，用独立写连接复查三行。SQL Server 要传 `tx.NestedSQLServer`。复合主键流水可传业务写入函数，签名为 `func(context.Context, *data.Scope, Row) error`。
-
-`CreateMany` 按顺序写入，整批使用一个保存点，每行仍执行模型事件。若编号 103 与已有记录冲突，先导入标准库 `errors`，声明 `var row *factory.RowError`。当 `errors.As(out.Err, &row)` 为真时，`row.Row` 给出从 1 开始的批内位置，本例为 3，与商品编号 103 不同。通过 `row.Err` 可直接取得该行错误，也可继续对 `out.Err` 使用 `errors.Is` 或 `errors.As` 检查底层原因。批次开始前的错误没有行号。
-
-保存点回滚成功后，本批写入和提交钩子都会撤销，已执行的外部操作不会撤销。上例把错误返回给外层，整个事务回滚。若业务允许保留批次之前的写入，可在外层处理预期错误并继续。保存点管理失败时外层仍不能提交。
-
-空批次不打开保存点。取消后停止后续写入，最终状态以 `data.Within` 为准。若 `Committed` 带回调错误，数据已经提交。遇到 `Unknown` 先核对写入结果，两种情况都不要自动重试。
+删除和恢复都要在事务中执行。后续示例需要商品 42 可见，若试过删除，请先恢复。
 
 ## 只更新变更列
 
-假设用户修改商品标题时，仓库管理员同时改了分类。`Update` 会写入所有非主键字段。使用 `UpdateDirty` 可以只写本次编辑修改的列，让数据库保留管理员已经提交的新分类。
+假设你正在修改商品标题，管理员同时把分类从 7 改为 8。用旧快照调用 `Update` 会写入所有非主键列，有可能把分类改回 7。用 `UpdateDirty` 比较编辑前后的快照，只写变化的列，就能保留管理员提交的新分类。
 
-下面的函数可保存到 `modules/app/edit.go`。`before` 为编辑前读到的记录，`Track` 为一次编辑保留独立快照。
+只需比较一次时，调用 `products.Dirty(before, next)` 可取得排好序的变更列名。要在多次编辑中追踪变化，可用 `Track` 创建独立的编辑器。将下面的函数保存到 `modules/app/edit.go`，`before` 是编辑前读到的商品。
 
 ~~~go
 package app
@@ -146,17 +117,40 @@ func renameProduct(ctx context.Context, db *sql.DB, before models.Product, title
 }
 ~~~
 
-- 用 `edit.IsDirty("title")` 判断是否更改，用 `edit.Dirty()` 读取当前变化。这里传 SQL 列名。只比较一次可直接用 `products.Dirty(before, next)` 取得有序列名。
-- `edit.Save` 在外层事务确认提交后才推进基线。它以本次操作锁定的行和写后回读的行计算 `Changes()`，包含保存事件及数据库生成的变化，排除其他连接先前提交的修改。无变更时仍刷新基线，清空上次变化。回滚或结果未知时保留原编辑状态。
-- 若同时编辑了标题和分类，只想先保存标题，可将回调内的返回语句改为 `return edit.SaveExcept(ctx, tx, func(dst *models.Product, src models.Product) { dst.CategoryID = src.CategoryID })`。函数只复制要暂缓的脏字段，保存前和回读后分别执行一次，须保持纯函数。写入事件仍能修改字段。提交后 `Original()` 使用库中分类，`Current()` 保留本地分类，两者仍不同时 `IsDirty("category_id")` 为真。
-- 每个编辑器在一次事务中只保存一次，等 `Within` 返回再继续编辑。基线取自该次操作，后续再次写同一行需重新加载。如果提交前改动编辑器，提交回调会报错并保留新编辑。先判断 `out.State`，已提交但回调失败时不要重放写入，结果未知时先核对数据库。
-- `DiscardChanges()` 撤销本地编辑。`SyncChanges()` 和 `SyncOriginal()` 仅操作本地快照，调用 `Save` 后无需再手动同步。
-- 示例行只包含值字段。若使用切片、映射、指针或带可变内容的 `orm.JSON[T]`，克隆函数应复制底层数据。追踪器不能跨 goroutine 共享。
-- `UpdateDirty` 不检测同列写入冲突，后写入者可能覆盖先前的修改。需要拒绝过期编辑时，在事务中增加版本检查。禁止直接编辑主键或软删除状态。
+`Current()` 返回可编辑的副本，调用 `Replace(next)` 后改动才进入编辑器。示例只有值字段，克隆函数可以原样返回。对于切片、映射、指针或含可变内容的 `orm.JSON[T]`，克隆函数还要复制底层数据。
+
+| 想知道什么 | 调用方式 |
+| --- | --- |
+| 标题相对原始快照变了吗 | `edit.IsDirty("title")`，参数是 SQL 列名 |
+| 本地有哪些待保存的变化 | `edit.Dirty()` |
+| 最近一次保存实际改变了哪些值 | 外层事务提交后查看 `edit.Changes()` |
+| 如何放弃本地修改 | `edit.DiscardChanges()` |
+
+`edit.Save` 只在外层事务确认提交后才更新原始快照。`Changes()` 比较本次操作锁定的行和写后回读的行，包括保存事件和数据库生成的变化，排除其他连接先前提交的修改。
+
+没有变更时仍刷新快照，清空上次变化。回滚或结果未知时保留原编辑状态。`SyncChanges()` 和 `SyncOriginal()` 只操作本地快照，`Save` 后无需手动调用。
+
+若同时修改了标题和分类，想先保存标题、保留分类的本地修改，把事务回调中的 `return edit.Save(ctx, tx)` 替换为以下代码。
+
+~~~go
+return edit.SaveExcept(ctx, tx, func(dst *models.Product, src models.Product) {
+    dst.CategoryID = src.CategoryID
+})
+~~~
+
+这个函数会执行两次。写入前用原始分类替换待提交的分类，回读后再把本地分类放回编辑器。只复制需要暂缓保存的变更字段，不要在函数里执行其他操作。写入事件仍可修改字段。提交后 `Original()` 反映库中分类，`Current()` 保留本地分类，两者不同时 `IsDirty("category_id")` 仍为真。
+
+同一编辑器不能在多个 goroutine 间共享。每个事务只保存一次，等 `Within` 返回后再继续编辑。如果在提交前修改编辑器，提交回调会报错并保留新编辑。先检查 `out.State`，已提交时不要重放写入，结果未知时先核对数据库。若随后又写过同一行，请重新加载快照。
+
+`UpdateDirty` 只能避免覆盖未编辑的列。两个人都改标题时，后写入者仍可能覆盖前一人的修改。需要拒绝过期编辑时，在事务中增加版本检查。不要直接编辑主键或软删除状态。
+
+处理 [PATCH 请求](../web/request.md#用-patch-区分省略和零值)时，在事务内检查租户、软删除状态和字段权限。保留原快照，只把 `Get()` 确认传入的字段合并到独立副本中。没有可修改的字段就提前结束。
+
+若传入的列即使值相同也要写入，可以用仓储的 `UpdateColumns`。它只按主键定位。要在写入时核对租户、软删除状态或版本，请用 [`UpdateColumnsWhere`](database.md#带条件的局部更新) 显式传入条件。两种仓储写入都不会触发模型事件。
 
 ## 批量加载关联
 
-给定一组分类编号，使用单个批量加载器取得每类商品。在 `modules/app/category.go` 增加以下函数。传入 `productModel()` 包装过的模型，关联查询就会沿用软删除过滤条件。
+一次列出多个分类下的商品时，先收集分类编号，再批量查询，避免每个分类都发起一次查询。在 `modules/app/category.go` 中加入以下函数。加载器使用 `productModel()` 返回的模型，因此会自动排除软删除记录。
 
 ~~~go
 package app
@@ -181,7 +175,9 @@ func byCategory(ctx context.Context, db database.Executor, ids []uint64) (map[ui
 }
 ~~~
 
-`HasMany` 为没有匹配商品的分类保留空切片。`HasOne` 在同一键有多个结果时返回错误。多对多关系用 `ManyToMany` 先加载中间表，再按目标键加载。`Batch` 每组最多处理 500 个键，结果满页时继续请求下一页。多页必须一致时传入有稳定快照的事务。
+即使某个分类没有商品，`HasMany` 也会为它保留空切片。每个键至多对应一条记录时用 `HasOne`，出现多个匹配结果会报错。多对多关系用 `ManyToMany`，先加载中间表，再按目标键加载关联记录。
+
+`Batch` 每组最多处理 500 个键，结果满 500 行时会继续查下一页。要在多页之间保持一致，请传入能提供稳定快照的事务。
 
 ## 按分类统计商品
 
@@ -218,7 +214,7 @@ func hasCups[T any](ctx context.Context, db database.Executor, products orm.Mode
 
 ## 模型事件与字段转换
 
-`orm.Options.On` 在调用过程中同步执行，签名为 `func(context.Context, orm.Event, *models.Product) error`。写入使用保存点，事件返回错误可撤销该次写入。向外层回调继续返回错误会让整个事务回滚。
+`orm.Options.On` 在操作过程中同步执行，签名为 `func(context.Context, orm.Event, *models.Product) error`。模型写入使用保存点，事件返回错误可撤销该次写入。把错误继续返回给外层事务，整个事务就会回滚。`AfterCommit` 在提交后才执行，此时无法撤销写入。
 
 | 操作 | 同步事件 | `AfterCommit` 接收 |
 | --- | --- | --- |
@@ -228,8 +224,56 @@ func hasCups[T any](ctx context.Context, db database.Executor, products orm.Mode
 | 恢复 | restoring → saving → updating → updated → saved → restored | `orm.Restored` |
 | 查询 | 每条可见记录触发 retrieved | 无 |
 
-处理 [PATCH 输入](../web/request.md#用-patch-区分省略和零值)时，先在事务内检查租户、软删除状态和字段权限。将 `Get()` 返回的已传字段合并到独立副本，保留原快照。没有传入可修改字段时应提前结束。`UpdateDirty` 比较快照与副本，只写值有变化的列。若要按传入的列写入，即使值相同也写，可使用仓储的 `UpdateColumns`。它只按主键定位。需要在写入时检查租户、软删除或版本时，用 [`UpdateColumnsWhere`](database.md#带条件的局部更新) 显式传入条件。两种仓储写入都不会触发模型事件。
+没有变更的 `UpdateDirty` 仍会读取并检查记录，通常只触发 saving、saved，不发送更新通知。直接调用仓储会绕过模型事件和软删除保护。依赖事件实现[缓存失效](cache.md#在事务提交后删除旧值)时，请统一写入入口。
 
-无变更的 `UpdateDirty` 仍会读取并检查行，通常只触发 saving、saved，不发送更新通知。直接调用仓储会绕过模型事件和软删除保护。依赖事件实现[缓存失效](cache.md)时，请统一写入入口。
+从现有 MySQL 表生成映射，可通过环境变量 `HF_MYSQL_DSN` 提供连接串，再执行 `hf make model --from-db Product products`。它与手写字段规格的生成命令二选一，不会覆盖已有文件。默认要求单列主键，时间列可映射成 `sql.NullTime`。
 
-从已有 MySQL 表生成映射可使用 `hf make model --from-db Product products`，通过环境变量 `HF_MYSQL_DSN` 提供连接串。此操作与手写字段规格的生成命令二选一，已存在的文件不会被覆盖。默认要求单列主键，时间列可映射为 `sql.NullTime`。对于 JSON 或自定义字段可手写 `database.Model`，`Values` 按列顺序返回非主键参数，`Dest` 先返回主键指针，再返回各列指针。`orm.JSON[T]` 的 `Valid=false` 表示 SQL NULL，与有效 JSON 文档中的 `null` 不同。
+遇到 JSON 或自定义字段时，可以手写 `database.Model`。`Values` 按列顺序返回非主键参数，`Dest` 先返回主键指针，再返回各列指针。对于 `orm.JSON[T]`，`Valid=false` 表示 SQL NULL，有效 JSON 文档中的 `null` 则是一个 JSON 值。
+
+## 在测试中批量创建商品
+
+在同一商品应用的 `modules/app/products_test.go` 中加入以下辅助函数。请使用已建表的独立测试库，确保编号 101–103 可用。运行 `go list github.com/hyperf/hf/hftest/factory` 可确认当前依赖包含[测试工厂](../quick-start/testing.md#准备可复现的测试数据)。
+
+~~~go
+package app
+
+import (
+    "context"
+    "database/sql"
+
+    "example.com/inventory/models"
+    "github.com/hyperf/hf/data"
+    "github.com/hyperf/hf/hftest/factory"
+)
+
+func createProducts(ctx context.Context, db *sql.DB) data.Outcome {
+    products, err := productModel()
+    if err != nil {
+        return data.Outcome{State: data.NotStarted, Err: err}
+    }
+    base := factory.New(func(id uint64) models.Product {
+        return models.Product{ID: id, CategoryID: 7, Title: "茶杯"}
+    })
+    rows, err := base.MakeMany(101, 3)
+    if err != nil {
+        return data.Outcome{State: data.NotStarted, Err: err}
+    }
+    return data.Within(ctx, db, func(tx *data.Scope) error {
+        return factory.CreateMany(ctx, tx.Nested, rows, products.Create)
+    })
+}
+~~~
+
+在测试中调用 `out := createProducts(t.Context(), db)`。应得到 `out.State == data.Committed` 且 `out.Err == nil`，再用独立写连接确认三行都已入库。SQL Server 要传 `tx.NestedSQLServer`。
+
+对于使用复合主键的流水记录，可传入签名为 `func(context.Context, *data.Scope, Row) error` 的业务写入函数。
+
+`CreateMany` 按顺序写入，整批共用一个保存点，每行仍执行模型事件。如果商品编号 103 与已有记录冲突，错误中的 `row 3` 指批内第 3 行。行号从 1 开始，与商品编号不同。
+
+要在测试里定位失败行，导入标准库 `errors`，声明 `var row *factory.RowError`。当 `errors.As(out.Err, &row)` 为真时，`row.Row` 是批内行号，`row.Err` 是该行错误。也可继续对 `out.Err` 使用 `errors.Is` 或 `errors.As` 检查底层原因。批次开始前的错误没有行号。
+
+保存点回滚成功后，本批写入和提交钩子都会撤销，已经执行的外部操作无法撤销。
+
+示例将错误返回给外层，整个事务回滚。若要保留本批之前的写入，可在外层处理预期错误并继续。保存点本身的创建、回滚或释放失败时，外层事务仍不能提交。
+
+空批次不会建立保存点。取消后停止后续写入，最终结果以 `data.Within` 为准。`Committed` 带回调错误表示数据已提交，`Unknown` 需要先核对写入结果。两种情况都不要自动重试。

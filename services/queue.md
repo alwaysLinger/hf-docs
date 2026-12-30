@@ -2,7 +2,23 @@
 
 [开发手册](../README.md) · [Kafka、NATS 与 NSQ](brokers.md) · [定时任务](scheduler.md) · [部署与停机](deployment.md)
 
-把发邮件、生成报表等耗时操作放进独立消费进程。发布端只等队列接受消息，消费者按任务名调用处理函数。业务需要跨进程重启保留重试次数、查看失败原因和人工重放时，选用 `jobs dispatch` 和 `jobs run`。
+发邮件、生成报表等耗时工作可以交给独立进程。发布端等队列接受消息就能返回，消费者稍后按任务名调用处理函数。看到 `accepted` 只说明投递成功。要知道业务是否完成，还得查任务状态或业务结果。
+
+本章先用 Redis 跑通一个可重试的任务，再介绍[事务去重](#为外部消息建立-mysql-事务回执)、[RabbitMQ](#在应用骨架中加入-rabbitmq)、[按键分区](#按键分区处理同步任务)和 [Redis 故障转移](#redis-streams-接管与切主)。
+
+## 选择对应的消费者
+
+| 投递方式 | 启动进程 | 数据和失败处理 |
+| --- | --- | --- |
+| `jobs dispatch` 读取标准输入 | `jobs run` | 注册任务，Redis 持久化重试状态和死信，支持查询与人工重放 |
+| `jobs publish MESSAGE` | `jobs work` | 注册任务的普通 Redis Stream。最终失败的消息保持待确认状态，修复后再接管 |
+| `POST /jobs/{id}` 或 `schedule` | `worker` | 示例字符串任务，结果通过 `GET /jobs/{id}` 读取 |
+
+三个入口使用独立的 Stream，启动 HTTP 服务也不会自动启动消费者。需要在进程重启后保留重试次数、查询失败原因或人工重放时，选择第一行的 `jobs dispatch` 和 `jobs run`。
+
+`jobs status`、`jobs stats` 和 `jobs dead` 只能查到这组命令处理的任务。如果状态一直没变化，先核对消费者命令、Redis 实例、前缀和任务声明。
+
+开发时用 `hf list --app` 查看应用命令，也可以用 [`hf dev --with`](../quick-start/cli.md#开发时自动重启) 同时启动 HTTP 和选定的消费者。部署后用 `./dist/app --help` 确认当前项目有哪些消费者。查看单个命令的帮助不会投递、确认或重放消息。
 
 ## 创建并处理第一个任务
 
@@ -22,7 +38,7 @@ export HF_CFG__REDIS__PREFIX=greeting_dev
 ./dist/app jobs run
 ~~~
 
-在第二个终端进入相同的 `demo` 目录，配置相同的环境变量并投递任务。
+在第二个终端进入 `demo` 目录，使用相同的 Redis 配置投递任务。
 
 ~~~bash
 export HF_CFG__REDIS__ADDR=127.0.0.1:6379
@@ -31,17 +47,21 @@ export HF_CFG__REDIS__PREFIX=greeting_dev
 ./dist/app jobs status order-1
 ~~~
 
-`job greeting` 把任务编码成一条 JSON 消息，`jobs dispatch` 从标准输入读取它。收到 `{"status":"accepted"}` 后可以查询任务状态。等 `state` 变为 `done`，在**消费进程的工作目录**读取结果。
+`job greeting` 把任务编码成一条 JSON 消息，`jobs dispatch` 从标准输入读取它并返回 `{"status":"accepted"}`。如果 `jobs status` 查到的 `state` 还没变为 `done`，稍后再查一次。任务完成后，在消费进程的工作目录读取结果。
 
 ~~~bash
 cat var/jobs/results/greeting/job-order-1.txt
 ~~~
 
-默认内容为 `job:greeting:你好`。示例使用本地文件演示结果，可通过 `HF_JOB_DIR` 改变存储根目录。多副本部署时，请改用可共享的业务存储。真实敏感数据请由应用构造，或从受保护的文件重定向到 `jobs dispatch`，避免明文出现在命令行参数中。
+文件内容默认为 `job:greeting:你好`。示例把结果写在本机，`HF_JOB_DIR` 可以改变存储根目录。部署多个副本时，改用各副本都能访问的业务存储。
+
+不要把敏感数据放进命令行参数。可在应用中构造任务，或将受保护的文件重定向给 `jobs dispatch`。
 
 ## 编写处理函数
 
-只需要任务时可以执行 `hf make job welcome`。已有 `greeting` 服务时，打开 `modules/service_greeting/entry.go`，查看 `//hyperf:job greeting` 标记的 `Job` 函数。装配器会按声明的类型解码负载，并注入服务依赖。下面是一个独立的示例，可保存为 `modules/service_greeting/report.go`。
+打开 `modules/service_greeting/entry.go`，找到标有 `//hyperf:job greeting` 的 `Job` 函数。装配器会按声明的类型解码负载并注入服务依赖。若只需要任务，不需要完整的 `greeting` 服务，也可以单独生成一个任务，例如 `hf make job welcome`。
+
+接下来添加一个报表任务。将以下代码保存为 `modules/service_greeting/report.go`。
 
 ~~~go
 package service_greeting
@@ -79,39 +99,33 @@ printf '%s\n' '{"id":"report-01","name":"report","payload":{"month":"2025-01"}}'
 go run . jobs status report-01
 ~~~
 
-返回 `nil` 表示本次执行成功。只有业务结果已经提交后才应该返回成功。依赖暂时不可用时返回普通错误，参数永久无效时返回 `queue.Permanent(err)`。把 `ctx` 传给数据库或外部客户端，让超时和停机可以中止等待。
+示例只记录请求。接入真实业务后，把 `ctx` 传给数据库或外部客户端，以便超时和停机时中止等待。业务结果提交后才返回 `nil`。依赖暂时不可用时返回普通错误，让队列安排重试。像缺少月份这样的永久错误，用 `queue.Permanent(err)` 标记。
 
 ## 测试队列发布
 
-让待测代码接收 `queue.Publisher`。在测试文件中导入 `github.com/hyperf/hf/hftest/fake`，用 `jobs := fake.NewPublisher(errBusy, nil)` 让第一次有效发布失败、第二次成功。等待所有发布调用结束后检查 `jobs.Verify()`，它不会清空记录。
+假设第一次发布遇到 `errBusy`，业务代码应该重试一次。让待测代码接收 `queue.Publisher`，在测试文件中导入 `github.com/hyperf/hf/hftest/fake`，用 `jobs := fake.NewPublisher(errBusy, nil)` 预设这两次发布的结果。
 
-| 有效发布次数 | `jobs.Verify()` 的结果 |
-| --- | --- |
-| 1 | 返回错误，还剩一个预设结果 |
-| 2 | 返回 `nil`，两项预设均已使用 |
-| 3 | 第三次发布返回 `fake.ErrUnexpectedCall`。即使业务忽略该错误，仍可用 `errors.Is(jobs.Verify(), fake.ErrUnexpectedCall)` 识别超发 |
+等所有发布调用结束后，检查 `jobs.Verify()`。它会核对预设结果是否刚好用完，不会清空记录。
 
-另用 `jobs.Attempts()` 核对每次尝试的错误，用 `jobs.Published()` 核对成功消息的 ID 和内容。上表的第 2、3 种情况都只接受了一条消息。无限制时用 `fake.NewPublisher()`，此时 `Verify()` 始终返回 `nil`。只预期一次成功时用 `fake.NewPublisher(nil)`。
-
-已取消的调用和无效消息也会记录尝试，但不消耗预设。相同 ID 不会自动去重。传入消息和读取快照时都会复制 `Payload`。需要验证任务处理时，将捕获的消息交给 `Worker.Handle`。发布记录不能证明消息代理已持久化或消费者已确认。使用具体驱动的命令仍需隔离服务验证。
-
-参见[出站请求与通知示例](../quick-start/testing.md#验证出站请求和通知)。
-
-## 选择对应的消费者
-
-| 投递方式 | 启动进程 | 数据和失败处理 |
+| 有效发布次数 | 最后一次发布的返回值 | `jobs.Verify()` 的结果 |
 | --- | --- | --- |
-| `jobs dispatch` 读取标准输入 | `jobs run` | 注册任务，Redis 持久化重试状态和死信，支持查询与人工重放 |
-| `jobs publish MESSAGE` | `jobs work` | 注册任务的普通 Redis Stream。终止失败保留为待确认消息，修复后再接管 |
-| `POST /jobs/{id}` 或 `schedule` | `worker` | 示例字符串任务，结果通过 `GET /jobs/{id}` 读取 |
+| 1 | `errBusy` | 返回错误，还剩一个预设结果，说明没有重试 |
+| 2 | `nil` | 返回 `nil`，两项预设都已用完 |
+| 3 | `fake.ErrUnexpectedCall` | 返回包装了 `fake.ErrUnexpectedCall` 的错误，说明多发了一次 |
 
-三个入口使用独立的 Stream。`jobs status`、`jobs stats` 和 `jobs dead` 只查询第一行的任务。若已经启动消费者，状态却一直不变，先核对进程命令、Redis 实例、前缀及任务声明。每个进程单独启动，运行 HTTP 服务不会自动启动消费者。
+即使业务代码忽略了第三次发布的错误，测试仍可用 `errors.Is(jobs.Verify(), fake.ErrUnexpectedCall)` 检出多余的调用。用 `jobs.Attempts()` 核对每次尝试的错误，用 `jobs.Published()` 核对成功消息的 ID 和内容。上表的后两种情况都只成功发布了一条消息。
 
-开发时可用 [`hf dev --with`](../quick-start/cli.md#开发时自动重启) 同时启动 HTTP 和所选消费者，使用 `hf list --app` 核对应用支持的命令。部署后用 `./dist/app --help` 核对当前项目包含哪些消费者。查询单个命令的帮助不会投递、确认或重放消息。实际查询 `jobs stats`、`jobs dead` 和 `jobs status ID` 时，请使用与 `jobs run` 相同的 Redis 配置和前缀。
+只预期一次成功时用 `fake.NewPublisher(nil)`。不限制次数时用 `fake.NewPublisher()`，此时 `Verify()` 始终返回 `nil`。已取消的调用和无效消息也会记录尝试，但不会消耗预设结果。相同 ID 不会自动去重。传入消息和读取快照时都会复制 `Payload`。
+
+要验证任务处理，把捕获的消息交给 `Worker.Handle`。发布记录无法证明代理已持久化消息或消费者已确认消息，驱动行为还要在隔离服务上验证。另见[出站请求与通知示例](../quick-start/testing.md#验证出站请求和通知)。
 
 ## 重试和死信重放
 
-`jobs run` 默认每 100 毫秒检查最多 32 条到期记录。每代任务最多尝试 3 次，前两次普通错误分别退避 1 秒、2 秒。单次处理有 3 秒协作超时，执行租约为 5 秒。永久错误和未知任务直接进入死信。重启消费者会保留已消耗的尝试次数。需要调整时，在生成项目的 `modules/app/queue.go` 中修改 `DurableJobs` 和 `RunJobs`。
+`jobs run` 默认给每代任务 3 次尝试机会。第一次遇到普通错误，等 1 秒再试。第二次仍然失败，等 2 秒再试。第三次失败就进入死信。永久错误和未知任务直接进入死信。消费者重启后会接着之前的次数计算。
+
+默认每 100 毫秒检查最多 32 条到期记录，单次处理的协作超时为 3 秒，执行租约为 5 秒。要调整这些参数，查看生成项目 `modules/app/queue.go` 中的 `DurableJobs` 和 `RunJobs`。
+
+排查失败时，先看积压，再按死信 ID 查详情。
 
 ~~~bash
 ./dist/app jobs stats
@@ -119,15 +133,19 @@ go run . jobs status report-01
 ./dist/app jobs status order-1
 ~~~
 
-- `outstanding` 包括等待、传输中和执行中的任务。`due` 属于其中已到期或租约已过期的部分。`dead` 是待人工处置的死信总数。
-- `jobs dead` 返回最早的 100 个死信 ID。`jobs status` 返回状态、尝试次数、失败原因和代次 `generation`。先查日志、修复依赖或处理器，再核对是否已经产生外部副作用。
-- 确认任务处于死信且当前代次为 0 时，执行 `./dist/app jobs replay order-1 0`。命令会核对状态和代次，成功后代次递增、尝试次数归零。若发生冲突或未收到回复，重新查询后再决定如何处理。
+`jobs stats` 中，`outstanding` 是等待、传输中和执行中的任务总数。`due` 是其中已到期或租约已过期的部分。`dead` 是待人工处理的死信数。
+
+`jobs dead` 列出最早的 100 个死信 ID。用 `jobs status ID` 查看状态、尝试次数、失败原因和代次 `generation`。重放前先查日志，修复依赖或处理器，并核对是否已发生扣款等外部操作。
+
+假设 `order-1` 处于死信状态且当前代次为 0，此时才执行 `./dist/app jobs replay order-1 0`。上文已完成的示例任务不能重放。命令会核对状态和代次，成功后代次加一，尝试次数归零。若发生冲突或没有收到回复，先重新查询。
 
 ### 根据下游响应延后重试
 
-在可靠队列的处理函数中，若下游要求至少等待 30 秒，返回 `reliable.RetryAfter(err, 30*time.Second)`。对普通临时错误，队列取请求等待时间和当前重试计划中的较大值，向上取整到毫秒，并把下次执行时间写入 Redis。无需占用消费者等待。延迟只影响这一次重试。超时沿用原超时策略，永久错误和尝试耗尽仍进入死信。为不可信的下游等待值设置业务上限。
+如果下游要求至少等 30 秒再试，在可靠队列的处理函数中返回 `reliable.RetryAfter(err, 30*time.Second)`。例如原计划等待 2 秒，这次就改为 30 秒。队列取两个等待时间中的较大值，向上取整到毫秒，将下次执行时间写入 Redis，消费者可以继续处理其他任务。
 
-修复故障后，可通过 Go 接口错开死信恢复时间。读取死信记录后调用 `q.ReplayAfter(ctx, id, record.Message.Generation, 5*time.Minute)`，检查返回错误。延迟须为非负整毫秒。成功后旧票据失效，尝试次数归零，新一代任务按 Redis 时间延迟五分钟。若返回 `reliable.ErrConflict`，应重新查询记录。现有 `ReplayAt` 和命令行重放仍立即调度。
+延迟只影响这一次普通临时错误的重试。超时仍按原策略处理，永久错误和次数耗尽的任务仍进入死信。下游提供的等待值若不可信，先按业务要求设置上限。
+
+修复故障后，要错开死信恢复时间，可读取死信记录，调用 `q.ReplayAfter(ctx, id, record.Message.Generation, 5*time.Minute)` 并检查错误。延迟须为非负整毫秒。成功后旧票据失效，尝试次数归零，新一代任务按 Redis 时间延迟 5 分钟。若返回 `reliable.ErrConflict`，重新查询记录。`ReplayAt` 和命令行重放仍立即调度。
 
 ## 用事务 Outbox 补发通知
 
@@ -212,23 +230,29 @@ func refundHandler(db *sql.DB) queue.Handler {
 
 ## 幂等与停机
 
-`jobs dispatch` 接受单条不超过 64 KiB 的消息，可附一个换行。首次提交省略 `generation`。同一前缀中的 ID 跨任务名共享。使用相同 ID 和相同编码内容重复提交可复用已有记录，更改内容可能触发冲突。默认成功记录保留 24 小时，死信保留到重放。请为 Redis 配置合适的持久化和容量策略，避免驱逐未完成任务。
+队列按至少一次投递设计。进程可能在业务写入成功后、登记任务完成前退出。其他消费者等租约过期后可以重新调度这笔任务，因此要用稳定的业务唯一键、事务内幂等记录或下游幂等接口防止重复执行。
 
-队列按至少一次投递设计。进程可能在外部写入成功后、登记完成前退出。消费者应使用稳定的业务唯一键、事务内幂等记录或下游幂等接口。发送终止信号后等待消费者退出，留足在途任务清理时间。若进程被强制终止，其他消费者可以在租约过期后重新调度。
+例如订单扣款，用订单号和操作类型作为唯一键，把幂等记录与账本变更放在同一笔数据库事务中。若数据库已提交但 HTTP 回复中断，重试仍使用同一个键。命中已有记录时核对金额和业务内容，一致就返回成功，有冲突就停止并核查。
 
-例如订单扣款，使用订单号和操作类型作为唯一键，把幂等记录与账本变更放在同一笔数据库事务中。若数据库已提交、HTTP 回复中断，重试仍使用同一个键。命中已有记录时核对金额和业务内容，一致时返回成功，冲突时停止并核查。幂等记录应覆盖全部重试和人工重放周期。Redis 中的任务保留时间不能替代业务唯一约束。
+`jobs dispatch` 接受单条不超过 64 KiB 的消息，可附一个换行。首次提交省略 `generation`。同一前缀下的任务共用 ID 空间，即使任务名不同也可能冲突。用相同 ID 和相同编码内容重复提交可复用已有记录，更改内容则可能触发冲突。
+
+Redis 默认保留成功记录 24 小时，死信保留到重放。合理设置持久化和容量，避免未完成的任务被驱逐。业务唯一约束要覆盖全部重试和人工重放周期，不能只依靠 Redis 的记录保留期。停机时发送终止信号后等待消费者退出，给在途任务留足清理时间。
+
+自行接入消息系统时，用 `queue.NewMessage` 构造消息，调用 `queue.Publisher.Publish` 投递。`queue.Driver` 提供消费和关闭接口。若用 `reliable.Queue` 管理延迟与重试，即使 RabbitMQ 或 Kafka 负责传递消息，任务状态仍保存在 Redis。为领取凭据单独配置投递目标，避免与普通业务消息混用。
 
 ### 为外部消息建立 MySQL 事务回执
 
-使用[支持事务 Outbox 的运行时](#用事务-outbox-补发通知)中的 `queue/outbox` 包，先通过迁移在业务库执行 `outbox.InboxSchema` 建立 InnoDB 表 `hf_inbox`。不要求生产者写入 `hf_jobs`。给每个逻辑订阅者一个稳定名称，所有副本共用。调用 `(outbox.Store{DB: db}).Inbox("billing", apply)`，检查错误后把得到的处理函数交给消费者。
+要把一条外部消息对应的业务变更和处理回执一起提交，可用[支持事务 Outbox 的运行时](#用事务-outbox-补发通知)中的 `queue/outbox` 包。先通过数据库迁移执行 `outbox.InboxSchema`，在业务库创建 InnoDB 表 `hf_inbox`。生产者无需写入 `hf_jobs`。
 
-`apply` 的签名是 `func(context.Context, *sql.Tx, queue.Message) error`。只在传入的事务里执行本地 SQL，不自行提交、回滚或执行会隐式提交的 DDL。函数返回错误会回滚业务写入和回执。返回成功时两者一起提交，随后驱动才能确认消息。
+给每个逻辑订阅者一个稳定的名称，如 `billing`，所有副本共用。调用 `(outbox.Store{DB: db}).Inbox("billing", apply)`，检查错误后把返回的处理函数交给消费者。
+
+`apply` 的签名是 `func(context.Context, *sql.Tx, queue.Message) error`。只在传入的事务里执行本地 SQL，不自行提交、回滚或执行会隐式提交的 DDL。函数返回错误时业务写入和回执一起回滚，成功时两者一起提交，随后驱动才能确认消息。
 
 - 相同订阅名和消息 ID 的并发投递会在数据库中串行核对。成功后再收到相同内容，直接返回成功。重放代次变化也复用原回执。
 - 按 `queue.Encode` 的结果核对内容，计算前将代次归零。任务名、负载或 JSON 对象键顺序变化可能返回 `outbox.ErrMismatch`。隔离冲突消息并排查生产者，避免无限重投。
 - 不同订阅者各执行一次。回执没有自动过期机制，清理前应确认所有重投和人工重放窗口都已关闭。HTTP 调用和其他库的写入仍需各自的幂等保证。
 
-### 在应用骨架中加入 RabbitMQ
+## 在应用骨架中加入 RabbitMQ
 
 用支持 `--with rabbit` 的 CLI 在空目录生成应用。准备好 Go 模块缓存或可用的模块代理。以下验证只编译发布器，无需启动 RabbitMQ。
 
@@ -247,15 +271,17 @@ go mod tidy
 go build -mod=readonly ./pubcheck
 ~~~
 
-两次构建都应成功。默认骨架通过 `replace` 使用 `./framework`，选择 `rabbit` 才会随附 `queue/rabbit` 和 `amqp091-go` 依赖及校验信息。`modules/app/rabbit.go` 提供 `OpenRabbitPublisher`，由业务代码决定何时连接和关闭。它使用已有交换机并启用发布确认。仅选 `rabbit` 不会启动 Redis 队列，单独选 `queue` 也不会引入 AMQP 依赖。两者都需要时用 `--with queue,rabbit`。
+两次构建都应成功。默认骨架通过 `replace` 使用 `./framework`。只选 `queue` 不会引入 AMQP 依赖，只选 `rabbit` 也不会启动 Redis 队列。两者都需要时用 `--with queue,rabbit`。
+
+选择 `rabbit` 后，骨架会随附 `queue/rabbit`、`amqp091-go` 依赖及校验信息。`modules/app/rabbit.go` 提供 `OpenRabbitPublisher`，使用已有交换机并启用发布确认。何时连接和关闭由业务代码决定。
 
 已有项目先在副本中按原配置加上 `rabbit` 生成对照项目，按[升级说明](../quick-start/install.md)核对本地改动、随附运行时和模块文件。只运行 `go mod tidy` 无法补齐被本地替换的框架源码。使用 `--require` 时，固定的框架版本须已包含 `rabbit.NewPublisher`。
 
 ### 向已有 RabbitMQ 交换机发布原始消息
 
-当消费者要求固定的 AMQP 消息格式时，用 `rabbit.NewPublisher`。发布方只需连接和向指定交换机写入的权限。交换机、队列和绑定由其他组件维护。原有 `rabbit.New` 会声明队列，`Driver.Publish` 继续编码 HF 消息信封并启用强制路由和确认。
+消费者要求固定的 AMQP 格式时，使用 `rabbit.NewPublisher` 发送原始消息。它只需要连接和写入指定交换机的权限，交换机、队列和绑定由其他组件维护。若要传递 HF 消息信封，使用 `rabbit.New` 和 `Driver.Publish`。前者会声明队列，后者会编码信封并启用强制路由和发布确认。
 
-先用 `go doc github.com/hyperf/hf/queue/rabbit.NewPublisher` 核对版本。在隔离环境准备 topic 交换机 `events.topic`，分别用 `events.click.web` 和 `events.click.app` 绑定两个测试队列。把以下函数放入应用，传入由密钥配置提供的 AMQP URL。两个队列应各收到一条对应的原始 JSON，内容类型为 `text/plain`，投递模式为 2。
+先用 `go doc github.com/hyperf/hf/queue/rabbit.NewPublisher` 核对版本。在隔离环境创建 topic 交换机 `events.topic`，用 `events.click.web` 和 `events.click.app` 分别绑定两个测试队列。将以下函数放入应用，调用时传入从密钥配置读取的 AMQP URL。
 
 ~~~go
 package app
@@ -294,6 +320,8 @@ func PublishClicks(ctx context.Context, url string) (err error) {
 }
 ~~~
 
+两个队列应各收到一条对应的原始 JSON，内容类型为 `text/plain`，投递模式为 2。示例中的 `Confirm: true` 表明发布方会等待代理确认。要判断消息是否成功路由，还要看 `Mandatory`。
+
 | Confirm | Mandatory | 成功返回的含义 |
 | --- | --- | --- |
 | false | false | 客户端写入成功，没有等待发布确认 |
@@ -319,7 +347,9 @@ publisher, err := rabbit.NewPublisherWithOptions(ctx, rabbit.PublisherConfig{
 })
 ~~~
 
-只有 `Confirm` 和 `Mandatory` 均为 `false` 时才能设置 `ReuseChannel: true`。复用可减少反复开关通道的开销，但写入成功后仍可能异步收到错误。通道关闭后，下一次发布可能只返回 `queue.ErrClosed`。等待发送结束并检查 `Close` 返回值，以获得已收到的通道错误。`Close` 成功也不能作为发布确认。遇到故障应停止使用该发布器，核实投递结果后再决定是否补发。评估吞吐和延迟时使用相同的路由、消息大小和并发度，并单独核对队列实际收到的消息。
+只有 `Confirm` 和 `Mandatory` 都为 `false` 时才能设置 `ReuseChannel: true`。复用可以减少反复开关通道的开销，但写入成功后仍可能异步收到错误。评估吞吐和延迟时，保持路由、消息大小和并发度一致，另行核对队列实际收到的消息。
+
+通道关闭后，下一次发布可能只返回 `queue.ErrClosed`。等发送结束后检查 `Close` 返回值，获取已收到的通道错误。即使 `Close` 成功，也不代表发布已获确认。遇到故障应停止使用该发布器，核实投递结果后再决定是否补发。
 
 `CloseTimeout` 限制空闲连接的关闭等待时间，零值沿用 5 秒，负值无效。应用停服还需为停止接收、排空和正在执行的发布预留时间。
 
@@ -365,12 +395,17 @@ if err != nil {
 }
 ~~~
 
-- 服务启动时创建一份分区表，所有请求共享。分区数为 1 至 65536，按键的 UTF-8 字节计算 FNV-1a 32 位散列，取分区数的余数。键遵循消息 ID 的约束。相同键和散列到同一分区的不同键互斥，不保证到达顺序。
-- 为每个下标预先创建独立的可靠队列前缀、流和驱动。在回调中通过下标取得这组对象，完成整次处理及确认后再返回。单次调度可能先取得已有的到期任务，不能仅凭分区推断票据归属，必须核对消息 ID。不要让多个分区同时消费同一驱动。
-- 等待时可以取消。进入后由回调将请求上下文传给所有阻塞操作。回调最多执行一次，错误原样返回，发生 panic 时释放分区并继续传播。不要在回调里等待同一分区的另一个任务。
-- 互斥只对当前进程内的同一份分区表有效。各分区和副本共用相同的逻辑订阅名及事务回执表。调整路由键、分区数或切回串行前，暂停接收，排空并核对旧前缀内的在途、延迟任务和死信。热门键仍可能排队，按数据库连接预算和实际键分布选择分区数。
+启动服务时创建一份分区表，所有请求共用。分区数为 1 至 65536，键遵循消息 ID 的约束。分区下标由键的 UTF-8 字节计算 FNV-1a 32 位散列，再对分区数取余得到。同一键以及恰好落到同一分区的不同键互斥，不保证按到达顺序执行。
 
-**选择分区数时同时测分散键和热点键。** 例如 12 个并发任务可以先比较 8 和 16 个分区，保持[数据库连接预算](../data/database.md#为同步任务设置连接预算)不变。记录调用 `Do` 到进入回调的等待时间、提交时间和端到端 p99。若 12 个请求中有 9 个操作同一账户，增加分区只能减少它们和其他键的碰撞，这 9 个请求仍要串行执行。可以按账户限流，避免为追求并发把同一互斥键随机分散。每笔业务使用独立的消息 ID，重试时沿用原 ID。
+为每个分区准备独立的可靠队列前缀、流和驱动。在回调中按下标取得这些对象，完成整次处理和确认后再返回。调度时可能先取得之前到期的任务，务必核对消息 ID，不能只看分区判断票据归属。不要让多个分区同时消费同一驱动。
+
+等待分区时可以取消。进入回调后，需把请求上下文传给所有阻塞操作。回调最多执行一次，错误原样返回，panic 会释放分区并继续传播。不要在回调中等待同一分区的另一个任务。
+
+分区互斥只在当前进程的同一份分区表上有效。各分区和副本要共用相同的逻辑订阅名和事务回执表。调整路由键、分区数或切回串行前，先暂停接收，排空并核对旧前缀中的在途任务、延迟任务和死信。
+
+选择分区数时，既要测分散键，也要测热点键。例如有 12 个并发任务，可以在相同的[数据库连接预算](../data/database.md#为同步任务设置连接预算)下比较 8 和 16 个分区，记录从调用 `Do` 到进入回调的等待时间、提交时间和端到端 p99。
+
+若其中 9 个请求操作同一账户，增加分区只能减少它们与其他键的碰撞，这 9 个请求仍要串行执行。可以按账户限流，不要随机拆散同一个互斥键。每笔业务使用独立消息 ID，重试时沿用原 ID。
 
 ### 同机 Redis 的连接方式
 
@@ -386,10 +421,16 @@ if err != nil {
 
 `redisstream.Config.Idle` 默认 30 秒，最短 100 毫秒。驱动在续租和确认时同时核对消费组中的所有者和 Redis 记录的空闲时间。到达期限后，即使还没有其他消费者接管，原消费者也会收到 `redisstream.ErrLost`。停止当前处理，等待后续消费者重领。处理器应响应上下文取消。
 
-Redis 已执行 `XACK` 后，响应仍可能在途中丢失。遇到确认错误，先从独立连接核对待确认列表、任务完成状态和数据库账目。普通流确认后仍可保留条目，独占流可在同一次脚本调用中删除条目。流长或待确认数本身都不能证明是否入账。若需要重放，保留相同订阅名、消息 ID 和内容，使用[同库事务回执](#为外部消息建立-mysql-事务回执)防止再次扣款。不要因确认报错就换新 ID 再写一次。
+如果 Redis 已执行 `XACK`，响应却在途中丢失，先从独立连接核对待确认列表、任务完成状态和数据库账目。普通流确认后可以保留条目，独占流可在同一次脚本调用中删除条目，因此不能只凭流长度或待确认数判断是否入账。重放时沿用原订阅名、消息 ID 和内容，靠[同库事务回执](#为外部消息建立-mysql-事务回执)防止重复扣款。
 
-使用 Sentinel 时，将 `redis.NewFailoverClient` 创建的客户端传给驱动。连接错误可能中止本次 `Consume`，调用方应在旧调用退出后带退避地重启消费。已复制到新主库的待确认消息可在空闲期后重新领取。如果可靠队列已经记录完成，重领凭据只需确认。异步复制可能丢失未同步的消息或状态，切主后应按业务键核对外部结果。
+使用 Sentinel 时，可以部署三个 Sentinel，将判定客观下线所需的票数设为 2。把三个地址都交给 `redis.NewFailoverClient`，再将得到的客户端传给驱动。非幂等写入应关闭客户端自动重试，设置 `MaxRetries: -1`。
 
-可部署三个 Sentinel，将选举所需的客观下线票数设为 2，并为客户端提供全部三个地址。非幂等写入应关闭客户端自动重试（go-redis 的 `MaxRetries: -1`）。原持有者失去租约时停止业务，不再续租或确认。完成记录、业务结果与待确认消息均已复制且完成记录仍在保留期内时，可靠队列重新领取同一凭据只做确认。若业务已执行而完成记录尚未持久化，仍需下游按业务键去重。
+连接错误可能中止本次 `Consume`。等旧调用退出后，退避再重启消费。原持有者失去租约后应停止业务，不再续租或确认。切主后的处理取决于哪些数据已经复制。
 
-自行接入消息系统时，使用 `queue.NewMessage` 构造消息，调用 `queue.Publisher.Publish` 投递。`queue.Driver` 提供消费和关闭接口。用 `reliable.Queue` 统一管理延迟与重试时，即使消息经 RabbitMQ 或 Kafka 传递，任务状态仍需 Redis 保存。为领取凭据单独配置消息目的地，避免与普通业务消息混用。
+| 新主库中的状态 | 如何恢复 |
+| --- | --- |
+| 待确认消息已复制 | 空闲期结束后可由其他消费者重领 |
+| 可靠队列的完成记录、业务结果和待确认消息均已复制，且完成记录未过期 | 重新领取同一凭据时只需要确认 |
+| 业务已执行，完成记录未持久化或未同步 | 消息可能再次执行，下游按业务键去重 |
+
+异步复制可能丢失未同步的消息或状态，切主后要按业务键核对外部结果。
