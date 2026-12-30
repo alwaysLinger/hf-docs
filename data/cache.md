@@ -107,6 +107,12 @@ func ProductTitle(ctx context.Context, _ []string, db *sql.DB, store *cache.Stor
 
 加载函数应能安全地重复执行，不要递归等待同一个键。查询失败时不会缓存错误。查询太慢、其他请求删除缓存或覆盖旧值时，原来的加载器可能失去回填资格，得到 `cache.ErrLost`。
 
+## 用切面缓存只读标题
+
+在[组件示例](../quick-start/testing.md#运行组件示例)中，对照 [`ExplicitTitle` 和 `Title`](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/modules/cacheonly/title.go)。前者直接调用 `Store.Remember`。后者用 `aop.Annotate[Lifetime]` 传入一分钟的有效期，只给 `Title` 绑定 `remember`，用 `aop.Require` 防止漏掉织入。两种写法都把租户和 SKU 计入键，更新提交后调用 `Catalog.Invalidate` 删除旧值。
+
+准备独占 Redis 后，在 `demo` 中运行 `HF_EXAMPLES_REDIS=1 hf go test -race -count=1 -v ./modules/cacheonly`。`TestCachedTitle` 分别核对两条路径。同一键的 8 个并发请求都未命中时，加载函数只执行一次。空标题可以命中，加载失败或取消后返回的结果不会填入缓存。这个切面只处理返回 `([]byte, error)` 的公开标题查询，请勿用于个人数据或有写入副作用的方法。
+
 ## 提前刷新热门键
 
 要在标题过期前的最后 10 秒刷新，把上例中的查询函数提取为 `load`，改用 `store.RememberAhead(ctx, titleKey(id), time.Minute, 10*time.Second, load)`。刷新窗口按整毫秒计算，至少 1 毫秒，且必须短于 TTL。

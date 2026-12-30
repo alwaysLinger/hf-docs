@@ -124,6 +124,22 @@ go run . billing run 2025-01-06T09:00:00+08:00
 
 不带参数运行 `go run . billing run` 即可持续调度。`Run` 只等待将来的触发点，不自动补跑。要补跑，传给 `RunAt` 的时刻必须已经到达、精确到整秒，并符合配置的规则和时区。上例传入上海时间 09:00，回调收到的是当天 01:00 UTC。可以用任务名和这个 UTC 时刻组成业务幂等键。
 
+## 验证重复触发和停机
+
+[组件示例](../quick-start/testing.md#运行组件示例)在 `demo` 中注册了 [`ticks run` 命令](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/modules/ticks/ticks.go)。启动 HTTP 服务不会自动调度。准备好独占的 Redis 后，用同一个新前缀补跑两次。
+
+~~~bash
+export HF_EXAMPLES_REDIS=1 HF_CFG__REDIS__ADDR=127.0.0.1:16379
+export HF_CFG__REDIS__PREFIX="ticks_$(date +%s)_$$"
+hf go run . ticks run 2025-01-06T09:00:00+08:00
+hf go run . ticks run 2025-01-06T01:00:00Z
+hf go test -race -count=1 -v ./modules/ticks
+~~~
+
+两个时间表示同一时刻，应依次看到 `completed` 和 `already completed`。任务使用 30 秒租约，完成记录保留 48 小时。`TestTicksRedis` 在一个副本持有租约时让另一个副本抢占，预期得到 `schedule.ErrOverlap`。取消前者并等待它退出后，该时刻可以重试。
+
+不传时刻时，命令调用 `SlotJob.Run(ctx)` 等待后续触发。按 Ctrl+C 或发送 SIGTERM 会取消上下文。命令等待回调结束和租约清理后才返回，容器随后关闭借给任务的 Redis 客户端。`TestTicksStop` 用虚拟时钟验证等待期间也能停止。
+
 ## 并发和失败处理
 
 | 任务配置 | 能防止的重复执行 | 仍可能重复的情况 |

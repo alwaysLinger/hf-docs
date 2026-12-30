@@ -12,6 +12,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | --- | --- |
 | 查命令、运行或调试应用 | [命令速查](quick-start/cli.md#命令速查) · [查看装配](quick-start/cli.md#查看命令与装配) · [自动重启](quick-start/cli.md#开发时自动重启) |
 | 测试异常路径 | [定位批次失败行](data/orm.md#在测试中批量创建商品) · [模拟出站请求](quick-start/testing.md#验证出站请求和通知) · [核对队列发布次数](services/queue.md#测试队列发布) |
+| 在独立应用里验证缓存、队列、限流、调度和 OpenAPI | [运行组件示例](quick-start/testing.md#运行组件示例) |
 | 诊断环境或在 CI 里处理错误 | [工具链、工作区和 JSON 输出](quick-start/cli.md#环境诊断与-json-输出) |
 | 升级工具或应用 | [更新与回滚 hf](quick-start/cli.md#更新-hf) · [评估应用升级](quick-start/install.md#评估应用升级) · [变更记录](https://github.com/hyperf/hf/blob/main/CHANGELOG.md) |
 | 迁移旧项目 | [带 `src` 的包路径](quick-start/install.md#从-src-布局迁移) · [旧模块名](quick-start/install.md#从旧模块迁移) · [冒号命令](quick-start/cli.md#多词命令与旧项目升级) |

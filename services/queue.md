@@ -119,6 +119,14 @@ go run . jobs status report-01
 
 要验证任务处理，把捕获的消息交给 `Worker.Handle`。发布记录无法证明代理已持久化消息或消费者已确认消息，驱动行为还要在隔离服务上验证。另见[出站请求与通知示例](../quick-start/testing.md#验证出站请求和通知)。
 
+## 核对投递和消费
+
+按[组件示例](../quick-start/testing.md#运行组件示例)创建应用后，在 `demo` 中运行 `hf go test -count=1 -v -run '^TestDispatch$' .`。[商品索引示例](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/modules/dispatch/dispatch.go)用 `Submit` 向 `queue.Publisher` 发布 `title.index.v1`，用 `//hyperf:job` 注册处理函数 `Apply`。消息 ID 由租户、SKU 和修订号组成，例如 `tenant-7:sku-42:rev-3`。重投同一次变更时沿用原 ID。
+
+测试用替身捕获消息，确认发布后索引仍为空。将同一条消息交给消费者两次，只保留一条结果。同一 ID 对应不同标题时返回永久错误。消费者用原调用上下文再次投递自身时，`Submit` 返回 `ErrRecursive`。
+
+这个索引只在当前进程内去重。退款和待发通知需要共同提交时，改用[事务 Outbox](#用事务-outbox-补发通知)。[`TestRefundReceipt`](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/modules/app/outbox_test.go) 使用真实 MySQL 事务和发布器替身，验证消息 ID 冲突会回滚退款，模拟确认丢失后重复投递只写入一条通知。外部服务仍需按业务键去重。
+
 ## 重试和死信重放
 
 `jobs run` 默认给每代任务 3 次尝试机会。第一次遇到普通错误，等 1 秒再试。第二次仍然失败，等 2 秒再试。第三次失败就进入死信。永久错误和未知任务直接进入死信。消费者重启后会接着之前的次数计算。

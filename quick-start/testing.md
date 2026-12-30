@@ -4,7 +4,7 @@
 
 问候服务有两个入口。改动业务规则后，先用同一个测试检查命令输出和 HTTP 响应，再根据需要补充[测试数据](#准备可复现的测试数据)、[出站请求和通知](#验证出站请求和通知)或 [PATCH 部分更新](#测试-patch-部分更新)的用例。
 
-本章沿用[第一个服务](overview.md)里的 `example.org/hello` 模块和 `greeting` 服务。示例在内存中运行，不占用 TCP 端口。若你的模块名不同，请把示例中的 `example.org/hello` 换成 `go.mod` 里的模块名。
+问候服务的测试沿用[第一个服务](overview.md)里的 `example.org/hello` 模块和 `greeting` 服务，在内存中运行，不占用 TCP 端口。若你的模块名不同，请把示例中的 `example.org/hello` 换成 `go.mod` 里的模块名。要验证多个组件如何配合，可直接[运行组件示例](#运行组件示例)。
 
 ## 选择测试边界
 
@@ -256,3 +256,36 @@ func TestPreviewEdit(t *testing.T) {
 使用 `aop` 或切面指令 `//hyperf:before`、`//hyperf:aspect` 时，本地与 CI 都运行 `hf go test -race -count=1 ./...`。原生 Go 会跳过织入。带 `aop.Require` 的包会在未织入时初始化失败。仅有 `//hyperf:weave` 的项目生成包装后仍可运行原生测试。
 
 通过公开方法分别断言正常结果和守卫拒绝的错误。针对内部调用也应覆盖一次拒绝路径。参见[同一组测试验证迁移前后行为](../core/aop-migration.md)。若项目提交了注释快照，在测试前运行 `hf aop sync --check`，避免自动同步掩盖过期内容。
+
+## 运行组件示例
+
+下面单独创建 `example.org/demo`。从 [HF 源码](https://github.com/hyperf/hf)根目录开始，用同一份源码构建工具、创建应用并复制示例。需要 Go 1.26.0 或更高版本和支持竞态检测的 C 编译器。
+
+~~~bash
+src=$(pwd -P)
+work=$(mktemp -d)
+export GOWORK=off GOTOOLCHAIN=local
+unset HF_EXAMPLES_REDIS HF_EXAMPLES_MYSQL
+go mod download
+go build -o "$work/hf" ./cmd/hf
+export PATH="$work:$PATH"
+cd "$work"
+hf new --preset minimal --with cache,schedule,queue,database,rpc demo example.org/demo
+cd demo
+cp -R "$src/.github/checks/application/testdata/explicit/." .
+cp "$src/internal/acceptance/testdata/guide/outbox.go" modules/app/
+hf generate .
+hf check .
+hf aop check --strict
+hf go test -race -count=1 -v ./...
+~~~
+
+这组命令无需启动外部服务，会测试[队列投递](../services/queue.md#核对投递和消费)、[限流与重试](../services/governance.md#核对限流熔断和重试顺序)、[调度停机](../services/scheduler.md#验证重复触发和停机)和 [OpenAPI 文档](../web/routing.md#核对路由和-openapi-文档)。[标题缓存](../data/cache.md#用切面缓存只读标题)使用编译期切面，普通 `go test` 会在初始化该包时失败。
+
+查看输出中的 `SKIP`。要运行跳过的用例，先准备独占的 Redis 8（`127.0.0.1:16379`）和全新的 MySQL 8.4（`127.0.0.1:13306`，使用 [CI 数据服务配置](https://github.com/hyperf/hf/blob/main/.github/workflows/ci.yml)中的空库 `m3test`）。测试会写入临时键，创建并清理测试表。
+
+~~~bash
+HF_EXAMPLES_REDIS=1 HF_EXAMPLES_MYSQL=1 hf go test -race -count=1 -v ./...
+~~~
+
+也可以准备好同一套隔离服务，在 HF 源码根目录运行 `make test-component-examples`，由脚本创建临时应用并核对用例。

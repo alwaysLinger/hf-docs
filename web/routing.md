@@ -13,7 +13,7 @@ hf new --preset minimal shop example.com/shop
 cd shop
 ~~~
 
-本章的 Web 示例都放在 `modules/app` 包中。新建 `modules/app/products.go`，让 `GET /products/42` 返回应用名和商品编号。处理函数的第一个参数是请求，后面的 `*Application` 由容器注入，定义见模板的 `base.go`。
+在 `shop` 中新建 `modules/app/products.go`，让 `GET /products/42` 返回应用名和商品编号。处理函数的第一个参数是请求，后面的 `*Application` 由容器注入，定义见模板的 `base.go`。
 
 ~~~go
 package app
@@ -129,3 +129,21 @@ func Featured(_ *http.Request, rt *web.Router) (web.Response, error) {
 已有 Go 服务可把 `web.NewServer` 返回的 `*web.App` 当作 `http.Handler` 使用。`web.Options` 需要事件分发器（如 `event.New()`）和正数 `MaxJSONBytes`。
 
 有命名路由时先调用 `rt.Mount(opts)`，将返回的新配置交给 `web.NewServer`。用 `hf` 生成的应用会自动完成这两步。
+
+## 核对路由和 OpenAPI 文档
+
+按[组件示例](../quick-start/testing.md#运行组件示例)创建独立应用。在 [`modules/contract/contract.go`](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/modules/contract/contract.go) 中，`//hyperf:route` 注册商品预览接口，`Operation()` 单独描述请求与响应。`swagger.Generate("catalog", "1.0.0", Operation())` 只输出属于 `catalog` 的操作。
+
+| OpenAPI 字段 | Go 中的写法 | 生成结果 |
+| --- | --- | --- |
+| `info.title`、`info.version` | `Generate` 的前两个参数，`Operation.Service` 与服务名一致 | `catalog`、`1.0.0` |
+| `paths`、`operationId` | `Operation.Path`、`Method`、`ID` | `POST /products/{sku}/preview`，操作名为 `previewProduct` |
+| `parameters` | 在路径中写 `{sku}` | 必填的字符串路径参数 `sku` |
+| `requestBody` | `Body` 指向对象类型的 `swagger.Schema`，在 `Properties` 中声明 `title`，在 `Required` 中列出它 | 必须提交 JSON 对象，且包含字符串 `title` |
+| `responses` | `Responses` 按状态码指定 `Description` 和可选的 `JSON` 模式 | 200 的 JSON 必须包含 `sku` 和 `title`。400、413、415、422 只说明错误含义 |
+
+在 `demo` 目录运行 `hf go run . catalog schema` 查看 OpenAPI 3.0.3 文档，再执行 `hf go test -count=1 -v -run '^TestPreviewContract$' .`。测试对照[独立保存的 JSON](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/testdata/preview.openapi.json)，还会向 `/products/SK-42/preview` 发请求，核对成功响应和四类错误。
+
+生成器会拒绝重复的路径参数和未在 `Properties` 声明的必填字段。`Required` 只能说明字段必须出现，空白标题由处理函数拒绝。当前 `swagger.Operation` 没有查询参数、请求头或鉴权方案字段，需要这些内容时请单独维护并验证。
+
+阅读 PHP 项目的声明时，可按上表逐项查找 `Post` 的 `path` 和 `operationId`、`PathParameter` 的 `name`、`JsonContent` 的 `properties` 和 `required`，再把 `Response` 的 `response` 和 `description` 分别写入状态码和响应说明。请先核对项目锁定的 [swagger-php 构造参数](https://github.com/hyperf/hf/blob/main/internal/acceptance/testdata/annotations/swagger-defaults.csv)。以 `Response` 为例，4.11.1 的 `description` 默认值是 `null`，6.20.5 使用 `OpenApi\Undefined::UNDEFINED`。在 Go 中应显式填写非空说明，每个状态码使用独立的整数键，不能用字符串 `default` 代替。

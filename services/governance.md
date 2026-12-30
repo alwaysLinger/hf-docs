@@ -34,6 +34,20 @@ func orderLimit(client *redis.Client) (web.Middleware, error) {
 
 每套策略使用独立的命名空间。切换命名空间、丢失键或 Redis 驱逐键都会重置额度。同一命名空间下的键落在同一个 Redis 哈希槽。发生超时时，Redis 可能已经扣减了额度。
 
+## 核对限流、熔断和重试顺序
+
+[库存示例](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/modules/admission/admission.go)在测试中显式挂载 `Routes`。库存查询和预留共用一个 RPC 客户端。请求先通过 Bearer 认证，再由 `web.RateLimit` 按身份限流，每个身份每分钟可以请求一次。放行后，RPC 客户端先检查熔断器，再决定是否发送请求和重试。
+
+| 现象 | 如何判断在哪一层停止 |
+| --- | --- |
+| 401 或 429 | 缺少身份或该身份额度已用完，均未调用 RPC |
+| 503 且有 `Retry-After` | 本例最多跟踪两个身份，第三个身份暂时没有可用位置，未调用 RPC |
+| 503 且没有 `Retry-After` | 核对实际发送次数。熔断时没有发送，库存预留收到上游 503 后只发送了一次 |
+
+在[组件示例](../quick-start/testing.md#运行组件示例)的 `demo` 目录运行 `hf go test -race -count=1 -v ./modules/admission`。测试模拟 HTTP 传输，用虚拟时钟控制退避。查询首次收到 503 时，等 50 毫秒再试一次，两次尝试共用 1 秒时限。等待期间取消会阻止第二次发送。预留不允许重放，不要在 RPC 外再套一层重试。
+
+熔断器按逻辑调用计数。连续失败两次后熔断 5 秒，恢复时只允许一个请求探测，探测成功后才重新放行。
+
 ## RPC 失败后切换节点
 
 一次库存查询先访问 A，收到 503 后改向 B，最终成功。节点池会给 A 记一次故障，服务熔断器看到的是一次成功调用。两个计数都只在进程内生效。为每个服务建一个节点池和一个熔断器，让后续请求共用。
