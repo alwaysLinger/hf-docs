@@ -94,9 +94,19 @@ go run . search title missing
 
 ## 选择运行入口
 
-`hf new` 生成的 `main.go` 通过 `wired.Build()` 创建应用，再调用 `kernel.Run(app, os.Args[1:])`。该入口监听中断信号和 `SIGTERM`，退出时关闭应用。需要自行控制运行上下文和输出时，可以用 `kernel.RunContext(ctx, app, args, output)`。同一实例只能有一个运行入口。
+新应用的 `main.go` 在装配前开始监听中断信号和 `SIGTERM`。它把同一个可取消的上下文传给 `wired.BuildContext(ctx)` 和 `kernel.RunContext(ctx, app, os.Args[1:], os.Stdout)`。同一实例只能有一个运行入口。
+
+直接运行编译好的应用时，第一次信号通知当前阶段取消。配置加载或 Start 期间取消，入口等候启动回滚，构建失败时以 1 退出。已就绪的 HTTP 服务走[正常停机流程](#关闭时间预算)，成功时退出码为 0。连接上的[读写时限](config.md#设置受管-http-时限)与停机宽限期分别生效。
+
+若收到取消信号 10 秒后构建仍未返回，默认入口以 124 强制退出。此上限只约束启动取消后的等待。第二次信号会直接终止进程，Unix 下第二次 SIGTERM 对应 143，第二次 SIGINT 对应 130。强制退出可能中断清理。通过 `hf run`、`hf serve` 或进程管理器启动时，还要核对外层的信号转发和等待时限。
 
 只使用 `app.Call(ctx, name, args...)` 或自行挂载 `app.HTTP` 时，应用由宿主负责关闭。调用结束后再执行 `app.Close()` 并处理返回错误。自建 HTTP 服务还应自行管理监听器、连接和超时。
+
+## 迁移已有入口
+
+如果现有 `main.go` 先调用 `wired.Build()` 再进入 `kernel.Run`，构建期间收到终止信号时可能来不及释放资源。`hf generate .` 会保留用户入口。升级 CLI 和运行时后，在临时目录运行 `hf new --preset minimal sample example.org/sample`。对照 `sample/main.go`，将信号处理和启动顺序合入已有入口，保留项目自己的模块路径、参数和初始化逻辑。
+
+重新运行 `hf generate .`、`hf check .` 和 `hf build .`。在测试环境分别等到 Start 进入和 `/readyz` 正常后，对应用进程发送 SIGTERM。核对已经取得的资源只按逆序释放一次。自定义配置提供器与启动钩子应响应上下文取消，避免把正常清理拖到强制退出。
 
 ## 摘流和关闭
 
