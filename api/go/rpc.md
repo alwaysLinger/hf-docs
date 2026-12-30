@@ -19,7 +19,7 @@
 
 `Client.Call` 要求有效的追踪上下文和非空方法名，`Params` 要编码为 JSON 对象或数组。每次尝试都从 `Next` 取得含 RPC 路径的可信地址。`Invoke[In, Out]` 使用具名参数，返回值不符时得到零值和 `ErrProtocol`。`CallWithPool`、`InvokeWithPool` 改用传入的节点池逐次选址并报告结果。
 
-`Client.Timeout` 必须为正，重试和退避共用时限，还会受父上下文及追踪期限约束。HTTP 状态非 200 时返回 `HTTPError`。只有幂等调用才可能在传输错误或 HTTP 502、503、504 后重试，协议错误不会自动重试。参见[强类型调用切换节点](../../services/rpc.md#强类型调用切换节点)。
+`Client.Timeout` 必须为正，重试和退避共用时限，还会受父上下文及追踪期限约束。期限内收到非 200 响应时返回 `HTTPError`。总期限已到时，客户端返回 `context.DeadlineExceeded` 并丢弃迟到的结果。请按业务键[核对写入结果](../../services/governance.md#判断超时后的调用结果)。只有幂等调用才可能在传输错误或 HTTP 502、503、504 后重试，协议错误不会自动重试。参见[强类型调用切换节点](../../services/rpc.md#强类型调用切换节点)。
 
 顺序 TCP 上，`Server.ServeTCP` 接管监听器，每条连接依次处理请求。`Exchange` 独占借入一条连接，出错后应关闭连接。对接 Hyperf 的 `multiplex.default` 时用 `NewMultiplexServer`，通过 `Handle` 注册精确路径。`MultiplexServer.ServeTCP` 分别限制连接数和每条连接的并发数。处理器可以并发运行，只把可公开的信息放进 `MultiplexResult.Context`。需要兼容缺失 ID、空上下文、缺少前导斜杠或映射错误码时，用 `NewMultiplexServerWithOptions` 逐项开启。
 
