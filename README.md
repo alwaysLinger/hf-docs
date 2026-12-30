@@ -39,9 +39,9 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 [数据库连接、查询与事务](data/database.md)从商品查询讲起，涵盖游标分页、[按主键分批处理](data/database.md#按主键分批处理)、[带条件的局部更新](data/database.md#带条件的局部更新)和读写分离。处理批量写入错误时，先[区分局部回滚与事务失效](data/database.md#区分局部回滚与事务失效)，再核对[事务结果](data/database.md#显式事务)。使用多台 MySQL 时，先[配置读写池](data/database.md#配置读写池和建连回退)，再判断[哪些查询能安全地回主库重试](data/database.md#只对可重复的查询回主)。
 
-[模型与 ORM](data/orm.md)介绍关联查询、[按分类统计商品](data/orm.md#按分类统计商品)、部分保存和批量准备测试数据。[数据库迁移](data/migrations.md)介绍如何注册迁移命令，以及如何从现有 MySQL 表生成代码。
+[模型与 ORM](data/orm.md)介绍[写入与提交事件](data/orm.md#区分已写入和已提交)、关联查询、[按分类统计商品](data/orm.md#按分类统计商品)、部分保存和批量准备测试数据。[数据库迁移](data/migrations.md)介绍如何注册迁移命令，以及如何从现有 MySQL 表生成代码。
 
-[缓存与租约](data/cache.md)涵盖进程内 LRU、Redis 和 Redis Cluster。更新数据库后若删除缓存失败，先看[补偿期间如何读取模型](data/cache.md#补偿期间读取模型)。
+[缓存与租约](data/cache.md)涵盖进程内 LRU、Redis 和 Redis Cluster。更新数据库后若删除缓存失败，先看[补偿期间如何读取模型](data/cache.md#补偿期间读取模型)，再按积压量决定是否[为补偿键增加索引](data/cache.md#为补偿键增加索引)。
 
 ## 异步任务与微服务
 
