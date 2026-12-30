@@ -47,7 +47,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 | 开发任务 | 相关章节 |
 | --- | --- |
-| 投递任务、选择消费者、处理重试和死信 | [异步队列](services/queue.md) · [定时任务](services/scheduler.md) |
+| 投递任务、选择消费者、处理重试和死信 | [异步队列](services/queue.md) · [重试与死信的归属](services/queue.md#谁决定重试和死信) · [定时任务](services/scheduler.md) |
 | 退款已入账，进程却在发通知前退出 | [用事务 Outbox 补发通知](services/queue.md#用事务-outbox-补发通知) |
 | 对接已有消息系统 | [RabbitMQ](services/queue.md#在应用骨架中加入-rabbitmq) · [Kafka、NATS 与 NSQ](services/brokers.md) |
 | 在服务之间调用业务方法 | [RPC 服务与客户端](services/rpc.md) · [与 PHP Hyperf 双向互通](services/rpc.md#在本机验证双向互通) |
