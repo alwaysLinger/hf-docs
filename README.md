@@ -51,7 +51,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | 退款已入账，进程却在发通知前退出 | [用事务 Outbox 补发通知](services/queue.md#用事务-outbox-补发通知) |
 | 对接已有消息系统 | [RabbitMQ](services/queue.md#在应用骨架中加入-rabbitmq) · [Kafka、NATS 与 NSQ](services/brokers.md) · [确认丢失时如何处理](services/queue.md#识别发布结果未知) |
 | 在服务之间调用业务方法 | [RPC 服务与客户端](services/rpc.md) · [与 PHP Hyperf 双向互通](services/rpc.md#在本机验证双向互通) |
-| 维护可用节点，处理超时和故障 | [服务注册与发现](services/discovery.md) · [限流、重试与节点恢复](services/governance.md) · [半开探测](services/governance.md#判断半开探测是否有效) · [幂等 RPC 如何换节点](services/rpc.md#重试优先未尝试的节点) |
+| 维护可用节点，处理超时和故障 | [服务注册与发现](services/discovery.md) · [核对丢失的注册回执](services/discovery.md#核对丢失的注册回执) · [限流、重试与节点恢复](services/governance.md) · [半开探测](services/governance.md#判断半开探测是否有效) · [幂等 RPC 如何换节点](services/rpc.md#重试优先未尝试的节点) |
 
 ## 运行与部署
 

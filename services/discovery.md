@@ -330,3 +330,26 @@ func TestSnapshotExpiry(t *testing.T) {
 确认监听器和业务都已就绪，再用进程级上下文调用 `RegisterScoped` 同步注册。若传入短请求的上下文，请求结束就可能触发注销。要让多个实例同时上线和下线，用 [`RegisterGroup` 管理整组的回滚与注销](governance.md#一组服务共同启动和退出)。
 
 父上下文取消、心跳失败或显式调用 `reg.Close()` 都会触发注销。`Close` 等待注销完成，合并返回心跳与注销错误。注销使用独立的 3 秒超时。下线时及时启动摘流，按停机预算等待在途请求。若注册中心写入超时，先查询实际状态，再决定能否复用实例 ID。
+
+### 核对丢失的注册回执
+
+注册中心可能已经写入实例，但调用方没有收到响应。希望单实例和实例组在这种情况下采取同一种处置方式时，在调用处显式选择策略。两种策略都提供 `RegisterScoped(ctx, registry, instance)` 和 `RegisterGroup(ctx, registry, instances)`。
+
+| 选择 | 读取要求 | 回滚范围 |
+| --- | --- | --- |
+| `discovery.AcknowledgedOnly` | 只需写入和注销权限 | 撤回已确认写入的实例，未收到回执的实例须人工核查 |
+| `discovery.VerifyOwnership` | 能查询完整目录，能保留归属标记 | 先查占用，失败时反向核查，包括未收到回执的写入。只注销仍持有本次标记的实例 |
+
+包级 `RegisterScoped` 和 `Serve` 只需写入和注销权限，仍由具体注册中心校验实例。包级 `RegisterGroup` 直接收到原生 Consul、Nacos 客户端时使用 `VerifyOwnership`，收到其他实现或包装客户端时使用 `AcknowledgedOnly`。显式选择策略后，单实例和组入口都会预先检查服务名、ID 和地址。URL 要包含端口，组内 ID 不能重复。
+
+使用 `VerifyOwnership` 时，包装器要实现 `discovery.OwnershipRegistry`，把收到的上下文传给底层客户端。自定义实现要保存 `discovery.RegistrationMarker(ctx)`，用 `RegistrationOwner` 按实际注册键查完整目录，包括不健康或已禁用的实例。目录不完整时应返回错误。参见[两种注册中心的键和权限](governance.md#一组服务共同启动和退出)。
+
+**包装 Nacos 时要保留心跳方法。** 仅嵌入 `discovery.OwnershipRegistry` 会隐藏 `Heartbeat`。可以直接嵌入 `*discovery.Nacos`，也可以显式转发 `Heartbeat(ctx, instance)`。心跳触发的重新注册也应保留本次标记。
+
+### 关闭与重试
+
+从注册前到清理和重试结束都要独占注册键。核对标记和注销之间存在时间窗口，无法防止其他写入者同时抢占。注册期间观察到父上下文取消时，客户端按策略反向清理并返回错误。注册成功后取消父上下文，等 `Done()` 关闭，再调用 `Close()` 检查结果。只有取消本身引起的心跳错误会被忽略。心跳同时报告的其他错误和注销错误仍会返回。
+
+检查注册和 `Close()` 的返回错误。只有增强策略会为未完成的清理提供 `*discovery.RegistrationCleanupError`。用 `errors.As` 提取后，先恢复读取和注销权限，再调用 `Retry(ctx)`。请传入仍保留原租户及路由信息、带新截止时间的上下文。一次重试最多 3 秒，只回查尚未完成的实例。请勿并发调用。若重试失败，保留最新错误供下次处理。
+
+`Close()` 或 `Retry(ctx)` 返回 `nil` 不能证明目录已清空。增强策略会跳过已消失、标记丢失或标记已被替换的实例。复用注册键之前先核对实际目录，禁止直接注销其他所有者的实例。
