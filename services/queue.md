@@ -147,6 +147,10 @@ go run . jobs status report-01
 
 假设 `order-1` 处于死信状态且当前代次为 0，此时才执行 `./dist/app jobs replay order-1 0`。上文已完成的示例任务不能重放。命令会核对状态和代次，成功后代次加一，尝试次数归零。若发生冲突或没有收到回复，先重新查询。
 
+### 追踪任务的发送与消费
+
+普通任务直接发送 `queue.NewMessage` 的结果，对应 `worker.Handle`。任务追踪使用独立目的地。首次用 `rec.PublishJob` 发送，或保存 `telemetry.Job` 产生的完整消息。消费时用 `rec.JobHandler(worker.Handle)`。可靠队列把这个函数作为 `reliable.Config.Handler`，等核对持久化的原始信封后才解包。生成的普通任务仍使用 `queue.Register`，只接受业务值。不要仅替换生产端，详见[升级和回退任务追踪](observability.md#升级和回退任务追踪)。
+
 ### 谁决定重试和死信
 
 直接调用 `worker.Handle(ctx, msg)` 时，Worker 按自己的 `queue.Policy` 安排尝试、等待和死信。若 `reliable.Queue` 使用 `worker.Handle` 作为处理函数，可靠队列负责同一张票的时限、重试和死信。内层 Worker 只执行一次，不会再叠加自己的重试次数或调用自己的死信回调。升级已有组合时，把需要保留的尝试次数和间隔放到外层配置。已有任务沿用首次投递时记录的策略。
