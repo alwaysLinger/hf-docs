@@ -98,6 +98,8 @@ func Exceptions() *web.ExceptionChain {
 Handled → 写出状态码和正文 → Terminated → 释放请求作用域
 ~~~
 
+`Handled` 或 `Terminated` 的监听器返回错误时，框架默认日志只记录事件名和固定提示，省略错误原文。需要更多信息时，在监听器内记录脱敏后的诊断信息。
+
 如果 `ResponseWriter.Write` 返回错误或只写入部分正文，`Terminated` 的 `RequestEvent.Err` 会同时保留写入错误和先前的业务错误。用 `errors.Is` 检查 `io.ErrShortWrite`，用 `errors.As` 查找原始业务错误。
 
 写入器发生 panic 时，终止事件只记录固定的 panic 描述，原 panic 继续交给 HTTP 服务器处理。写入成功只说明写入器接收了数据，无法证明客户端已收到完整正文。
