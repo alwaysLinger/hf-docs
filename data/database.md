@@ -4,7 +4,7 @@
 
 本章用一个商品应用演示如何读写 MySQL。先生成模型并[建表](migrations.md)，再[查询商品](#查询与分页)、[写入事务](#显式事务)。如果已有应用，想把查询分给副本，可以直接看[连接池和读写分离](#连接池和读写分离)。
 
-`database/sql` 管理连接池，`database.Repository` 根据列映射构建参数化查询，`data.Within` 管理事务和提交后的回调。需要软删除、变更追踪或模型事件时，再用 [`orm.Model`](orm.md) 包装仓储。
+`database/sql` 管理连接池，`database.Repository` 根据列映射构建参数化查询，`transaction.Within` 管理事务和提交后的回调。需要软删除、变更追踪或模型事件时，再用 [`orm.Model`](orm.md) 包装仓储。
 
 ## 准备商品应用
 
@@ -149,6 +149,16 @@ func exportProducts[T any](ctx context.Context, db database.Executor, repo datab
 
 遍历期间要保持主键稳定。`ChunkByID` 不自动开启事务。每批都读最新数据时，新插入的较大主键可能出现在后续批次，已经越过的主键不会回访。若导出结果必须对应同一时刻，由调用方开启能保持同一快照的事务，再把这个事务作为 `db` 传入。
 
+## 选择事务包与驱动
+
+只需事务、保存点和提交回调时，导入 `github.com/hyperf/hf/data/transaction`。这个包不注册数据库驱动，也不依赖 Redis。应用要自行引入实际使用的驱动，或交给所选的数据库组件注册。
+
+在应用根目录运行 `GOWORK=off go doc github.com/hyperf/hf/data/transaction.Within`。若当前运行时还没有这个包，先[升级项目依赖或随附源码](../quick-start/install.md#升级和回退)。只升级 CLI 不会改变已有应用。能看到函数签名后，再改用新包，将 `data.Within`、`*data.Scope` 等改为 `transaction.Within`、`*transaction.Scope`。若旧项目依赖隐式注册 MySQL 驱动，切换前先显式导入 `_ "github.com/go-sql-driver/mysql"`。
+
+在应用入口目录运行 `GOWORK=off go list -deps .`，再用 `sql.Drivers()` 核对进程已注册的驱动。例如，只引入 `github.com/mattn/go-sqlite3` 驱动的最小 SQLite 应用应只列出 `sqlite3`，编译依赖中不应出现 MySQL 驱动和 Redis 客户端。启用 MySQL 或 Redis 组件的应用仍会引入相应依赖。
+
+原 `github.com/hyperf/hf/data` 包保留 `Within` 转发、四个事务状态常量以及 `State`、`Outcome`、`Scope`、`Hook` 类型别名。旧回调可继续使用。若代码依赖反射得到的包路径或 `%T` 输出，请核对类型的声明包已变为 `data/transaction`。完整模块的旧包还提供历史订单互通用的 `Open`、`Cache` 等接口，导入它仍会注册 MySQL 驱动并引入 Redis。随附运行时只保留旧包的事务接口。若要回退到没有新包的版本，先恢复旧导入和调用。
+
 ## 显式事务
 
 将以下函数保存为 `modules/app/insert.go`。插入和回读都传入同一个 `tx`，任一步返回错误就回滚。仓储的 `Insert` 从独立参数取得主键，`Update` 则会写入所有映射的非主键字段，包括零值。
@@ -161,15 +171,15 @@ import (
     "database/sql"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/data"
+    "github.com/hyperf/hf/data/transaction"
 )
 
-func insertProduct(ctx context.Context, db *sql.DB, p models.Product) data.Outcome {
+func insertProduct(ctx context.Context, db *sql.DB, p models.Product) transaction.Outcome {
     repo, err := models.ProductRepository()
     if err != nil {
-        return data.Outcome{State: data.NotStarted, Err: err}
+        return transaction.Outcome{State: transaction.NotStarted, Err: err}
     }
-    return data.Within(ctx, db, func(tx *data.Scope) error {
+    return transaction.Within(ctx, db, func(tx *transaction.Scope) error {
         if err := repo.Insert(ctx, tx, p.ID, p); err != nil {
             return err
         }
@@ -183,14 +193,14 @@ func insertProduct(ctx context.Context, db *sql.DB, p models.Product) data.Outco
 
 | `Outcome.State` | 如何处理 |
 | --- | --- |
-| `data.NotStarted` | 事务未开始，检查配置、连接和上下文 |
-| `data.RolledBack` | 已确认回滚，按业务错误决定是否重试 |
-| `data.Committed` | 已提交。若 `Err` 非空，检查提交后回调，只补偿失败的后续工作 |
-| `data.Unknown` | 无法确认提交或回滚结果，先按业务唯一键核实，避免重复写入 |
+| `transaction.NotStarted` | 事务未开始，检查配置、连接和上下文 |
+| `transaction.RolledBack` | 已确认回滚，按业务错误决定是否重试 |
+| `transaction.Committed` | 已提交。若 `Err` 非空，检查提交后回调，只补偿失败的后续工作 |
+| `transaction.Unknown` | 无法确认提交或回滚结果，先按业务唯一键核实，避免重复写入 |
 
 例如，提交时连接断开，服务器可能已经完成写入，只是客户端没有收到回执。此时框架不会调用提交钩子或重放事务。后续独立操作可以从连接池取得新连接。请保留原业务键，在确认包含该次提交的主库上核对金额、状态等字段。无法核实时返回待确认结果，不要换键再写。
 
-`*data.Scope` 仅供当前回调在单个 goroutine 内使用。查询时检查 `Scan` 和 `Rows.Err()`，把意外错误返回给事务。部分驱动直到读取结果时才报告错误，框架无法在返回 `*sql.Row` 或 `*sql.Rows` 时获知这些错误。
+`*transaction.Scope` 仅供当前回调在单个 goroutine 内使用。查询时检查 `Scan` 和 `Rows.Err()`，把意外错误返回给事务。部分驱动直到读取结果时才报告错误，框架无法在返回 `*sql.Row` 或 `*sql.Rows` 时获知这些错误。
 
 用 `tx.AfterCommit` 登记[缓存失效](cache.md#在事务提交后删除旧值)等操作。回调按登记顺序运行，共用 3 秒的上下文时限，某个回调失败后仍会继续执行后面的回调。
 
@@ -206,11 +216,11 @@ func insertProduct(ctx context.Context, db *sql.DB, p models.Product) data.Outco
 | 保存点建立、回滚或释放失败 | 返回错误，结束整笔事务。即使错误中还包含 1062，也不能当作已恢复的重复写入 |
 | `go-sql-driver/mysql` 在执行语句时返回死锁错误 1213，或 `mattn/go-sqlite3` 在 `INSERT OR ROLLBACK` 冲突后已恢复自动提交 | 原事务已结束，立即返回错误。其他驱动识别整笔回滚的能力可能不同 |
 
-MySQL 死锁识别随完整框架模块和带数据库组件的离线运行时提供。离线项目在创建时选择 `database`、`orm`、`cache` 或使用 `service` 预设。若项目只在业务代码中另行引入 MySQL 驱动，请先核对随附运行时是否包含 `framework/data/tx_mysql.go`。只升级 CLI 不会更新已有项目的运行时。
+新版随附运行时和完整模块都在[通用事务包](#选择事务包与驱动)中识别 MySQL 死锁。包装语句错误时保留错误链中的 `*mysql.MySQLError`。只保留错误文本或错误码可能导致框架无法识别死锁。
 
 事务失效后，即使外层忽略内层错误，原来的 `Scope` 也会拒绝后续查询、写入和嵌套操作。使用仍有效的上下文再次调用 `tx.QueryRowContext(...).Scan(...)` 会得到 `sql.ErrTxDone`。不要改用连接池补写商品或待发消息，否则这些写入会脱离原事务。
 
-最后检查 `Outcome.Err` 中的原始原因和 `Outcome.State`。确认回滚时为 `data.RolledBack`，回滚本身返回错误时为 `data.Unknown`。两种情况都不执行提交回调，也不会自动重放。验证时用独立连接核对商品和待发消息，不能仅凭后续操作返回的 `sql.ErrTxDone` 推断数据库结果。
+最后检查 `Outcome.Err` 中的原始原因和 `Outcome.State`。确认回滚时为 `transaction.RolledBack`，回滚本身返回错误时为 `transaction.Unknown`。两种情况都不执行提交回调，也不会自动重放。验证时用独立连接核对商品和待发消息，不能仅凭后续操作返回的 `sql.ErrTxDone` 推断数据库结果。
 
 ## 带条件的局部更新
 
@@ -218,48 +228,48 @@ MySQL 死锁识别随完整框架模块和带数据库组件的离线运行时�
 
 先在应用根目录运行 `go doc github.com/hyperf/hf/database.Repository.UpdateColumnsWhere`，确认运行时支持这个方法。下面的函数使用另一张带版本号的资源表。仓储要映射主键 `id` 和列 `tenant_id`、`deleted_at`、`version`、`enabled`，版本列使用非负的有符号 64 位整数。
 
-先检查资源和字段权限，从已认证的身份取得租户，从客户端取得预期版本。在 `data.Within` 的回调中，传入事务和[已绑定的 PATCH 字段](../web/request.md#用-patch-区分省略和零值)，把函数返回的错误交给事务处理。
+先检查资源和字段权限，从已认证的身份取得租户，从客户端取得预期版本。在 `transaction.Within` 的回调中，传入事务和[已绑定的 PATCH 字段](../web/request.md#用-patch-区分省略和零值)，把函数返回的错误交给事务处理。
 
 ~~~go
 package app
 
 import (
-    "context"
-    "errors"
-    "math"
+	"context"
+	"errors"
+	"math"
 
-    "github.com/hyperf/hf/data"
-    "github.com/hyperf/hf/database"
-    "github.com/hyperf/hf/web"
+	"github.com/hyperf/hf/data/transaction"
+	"github.com/hyperf/hf/database"
+	"github.com/hyperf/hf/web"
 )
 
 var errConflict = errors.New("resource unavailable or version changed")
 
-func setEnabled[T any](ctx context.Context, tx *data.Scope, repo database.Repository[T],
-    id, tenant, version int64, enabled web.Optional[bool], notify data.Hook) error {
-    value, present := enabled.Get()
-    if !present {
-        return nil
-    }
-    if version < 0 || version == math.MaxInt64 {
-        return errors.New("invalid version")
-    }
-    where := database.Query{}.
-        Where("tenant_id", "=", tenant).
-        Where("deleted_at", "=", nil).
-        Where("version", "=", version)
-    changes := map[string]any{"enabled": value, "version": version + 1}
-    n, err := repo.UpdateColumnsWhere(ctx, tx, id, where, changes)
-    if err != nil {
-        return err
-    }
-    if n != 1 {
-        return errConflict
-    }
-    if notify != nil {
-        tx.AfterCommit(notify)
-    }
-    return nil
+func setEnabled[T any](ctx context.Context, tx *transaction.Scope, repo database.Repository[T],
+	id, tenant, version int64, enabled web.Optional[bool], notify transaction.Hook) error {
+	value, present := enabled.Get()
+	if !present {
+		return nil
+	}
+	if version < 0 || version == math.MaxInt64 {
+		return errors.New("invalid version")
+	}
+	where := database.Query{}.
+		Where("tenant_id", "=", tenant).
+		Where("deleted_at", "=", nil).
+		Where("version", "=", version)
+	changes := map[string]any{"enabled": value, "version": version + 1}
+	n, err := repo.UpdateColumnsWhere(ctx, tx, id, where, changes)
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errConflict
+	}
+	if notify != nil {
+		tx.AfterCommit(notify)
+	}
+	return nil
 }
 ~~~
 

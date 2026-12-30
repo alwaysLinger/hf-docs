@@ -139,7 +139,7 @@ import (
     "fmt"
 
     "github.com/hyperf/hf/cache"
-    "github.com/hyperf/hf/data"
+    "github.com/hyperf/hf/data/transaction"
 )
 
 //hyperf:command products rename
@@ -152,7 +152,7 @@ func ChangeTitle(ctx context.Context, args []string, db *sql.DB, store *cache.St
         return "", err
     }
     const id = 42
-    out := data.Within(ctx, db, func(tx *data.Scope) error {
+    out := transaction.Within(ctx, db, func(tx *transaction.Scope) error {
         before, err := products.Find(ctx, tx, id)
         if err != nil {
             return err
@@ -214,7 +214,7 @@ go run . products title
 完整框架模块中，PostgreSQL 用 `modelcache.NewInvalidationsFor(database.PostgreSQL, db, "pending_cache", forget)` 创建失效队列 `q`，MySQL 用 `modelcache.NewInvalidations(db, "pending_cache", forget)`。每个缓存命名空间使用独立的表。
 
 1. 把 `q.Migration(1)` 加入[迁移计划](migrations.md)，按实际顺序指定版本。为避免丢失待处理记录，这条迁移没有自动删表的 `Down` 语句。
-2. 在业务写入的同一个 `data.Scope` 内调用 `q.Enqueue(ctx, tx, key)`。登记失败时把错误返回给事务。提交后立即尝试删除缓存，进程退出或删除失败时，未确认的记录仍在数据库里。
+2. 在业务写入的同一个 `transaction.Scope` 内调用 `q.Enqueue(ctx, tx, key)`。登记失败时把错误返回给事务。提交后立即尝试删除缓存，进程退出或删除失败时，未确认的记录仍在数据库里。
 3. 后台定期运行 `q.Replay(ctx, 100)`，检查错误并记录成功确认数。多个进程可能重复调用 `forget`，因此回调必须幂等。每次确认只删除对应事件 ID 的记录，不影响同一业务键的其他事件。
 
 ### 补偿期间读取模型

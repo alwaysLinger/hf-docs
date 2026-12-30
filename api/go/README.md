@@ -6,13 +6,13 @@
 | --- | --- |
 | PATCH 传入 `false` 时如何与省略字段区分 | [`web.Optional.Get`](http.md#请求绑定和上传) · [请求示例](../../web/request.md#用-patch-区分省略和零值) |
 | 如何分批导出记录，回调出错后会怎样 | [`database.Repository.ChunkByID`](database.md#仓储与查询) · [导出示例](../../data/database.md#按主键分批处理) |
-| 事务返回了错误，是否还能重试扣款 | [`data.Outcome` 和 `Scope`](database.md#data) · [显式事务](../../data/database.md#显式事务) |
+| 事务返回了错误，是否还能重试扣款 | [`transaction.Outcome` 和 `Scope`](database.md#datatransaction) · [显式事务](../../data/database.md#显式事务) |
 | 如何处理已提交但还没发出的通知 | [`queue/outbox.Store`](queue.md#queueoutbox) · [补发示例](../../services/queue.md#用事务-outbox-补发通知) |
 | RPC 重试时能否换一个节点 | [`discovery.Pool`](discovery.md#节点选择与故障处理) · [客户端与回包](rpc.md#客户端与回包) |
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF 2e7fd24 的公开声明](https://github.com/hyperf/hf/blob/2e7fd24097b7e6b79e7bbf56c3ad98196a07aa90/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 541ed3d 的公开声明](https://github.com/hyperf/hf/blob/541ed3d0f6e4b81f1dc16535a323967982e0a7ca/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
@@ -60,7 +60,8 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`constants`](utilities.md#constants) | 将业务码映射到翻译键 | 集合与常用工具 |
 | [`contextx`](context.md#contextx) | 存取、复制与隔离上下文值 | 上下文、事件与并行任务 |
 | [`dag`](context.md#dag) | 执行有向无环图中的任务 | 上下文、事件与并行任务 |
-| [`data`](database.md#data) | 显式事务、保存点与提交后回调 | 数据库与事务 |
+| [`data`](database.md#data) | 旧版事务入口、类型别名与本地订单示例 | 数据库与事务 |
+| [`data/transaction`](database.md#datatransaction) | 选择驱动、执行事务、处理保存点和提交后回调 | 数据库与事务 |
 | [`database`](database.md#database) | 构造查询、分批处理、路由读写与迁移 | 数据库与事务 |
 | [`di`](configuration.md#di) | 绑定服务、延迟解析和作用域清理 | 配置与容器 |
 | [`discovery`](discovery.md#discovery) | 服务注册、节点解析与快照更新 | 服务发现与治理 |

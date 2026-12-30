@@ -106,7 +106,7 @@ type Store struct
 如果进程可能在提交数据库后、删除缓存前退出，使用[持久化失效补偿](../../data/cache.md#持久化失效补偿)。
 
 1. `NewInvalidations` 默认用 MySQL，`NewInvalidationsFor` 还支持 PostgreSQL。每个缓存命名空间使用独立的表，传入可重复执行的删除函数。`Migration` 返回建表计划，不自动执行，也不自动删表回退。
-2. 每笔修改都在同一事务内用 `Enqueue` 写入与读取时相同的缓存键，长度为 1～512 字节。错误须返回给外层事务。提交成功后立即尝试删除缓存。
+2. 每笔修改都在[同一事务](database.md#datatransaction)内用 `Enqueue` 写入与读取时相同的缓存键，长度为 1～512 字节。错误须返回给外层事务。提交成功后立即尝试删除缓存。
 3. 使用 `WithInvalidations` 返回的新模型读取，保留原模型的读入口仍会绕过补偿检查。会话与补偿表必须共享同一个主库连接池。有待处理记录时直接读主库。
 4. `Replay` 每批处理 1～1000 条，遇到单条失败会继续处理其他记录。返回本次成功确认的记录数及合并后的错误。并发执行或崩溃恢复可能重复调用删除函数。
 
@@ -121,7 +121,7 @@ func New[T any, K comparable](store *cache.Store, ttl time.Duration, identify fu
 
 type Invalidations struct
     func (*Invalidations).CacheKeyIndexMigration(version uint64, schema string) (database.Migration, error)
-    func (*Invalidations).Enqueue(ctx context.Context, tx *data.Scope, key string) error
+    func (*Invalidations).Enqueue(ctx context.Context, tx *data/transaction.Scope, key string) error
     func (*Invalidations).Migration(version uint64) database.Migration
     func (*Invalidations).Replay(ctx context.Context, limit int) (int, error)
 

@@ -97,10 +97,10 @@ type Publisher struct
 
 用 `New` 提供按序号构造测试行的函数，`State` 返回追加了修改步骤的新工厂，已有工厂不受影响。`Make` 和 `MakeMany` 只构造数据。例如 `MakeMany(100, 3)` 依次使用序号 100、101、102。数量为负或序号将溢出时，在运行任何回调前返回错误。需要独立的切片、映射或指针时，应在构造函数中逐行分配。
 
-[批量写入](../../data/orm.md#在测试中批量创建商品)用 `CreateMany`，把外层事务的 `tx.Nested` 或 SQL Server 的 `tx.NestedSQLServer` 作为保存点函数。整个批次共用一个保存点，空批次直接成功。写入出错或逐行检查发现取消时立即停止，不重试。用 `errors.As` 提取 `*RowError`，`Row` 从 1 开始计数，上例的第 2 行对应序号 101。`Error()` 包含行号和失败原因，`Unwrap` 保留底层错误。保存点自身的错误没有行号，外层事务的最终结果仍由调用者核对。
+[批量写入](../../data/orm.md#在测试中批量创建商品)用 `CreateMany`，把[外层事务](database.md#datatransaction)的 `tx.Nested` 或 SQL Server 的 `tx.NestedSQLServer` 作为保存点函数。整个批次共用一个保存点，空批次直接成功。写入出错或逐行检查发现取消时立即停止，不重试。用 `errors.As` 提取 `*RowError`，`Row` 从 1 开始计数，上例的第 2 行对应序号 101。`Error()` 包含行号和失败原因，`Unwrap` 保留底层错误。保存点自身的错误没有行号，外层事务的最终结果仍由调用者核对。
 
 ~~~text
-func CreateMany[T any](ctx context.Context, save Savepoint, rows []T, create func(context.Context, *data.Scope, T) error) error
+func CreateMany[T any](ctx context.Context, save Savepoint, rows []T, create func(context.Context, *data/transaction.Scope, T) error) error
 func New[T any](build func(seq uint64) T) Factory[T]
 
 type Factory[T any] struct
@@ -114,5 +114,5 @@ type RowError struct
     func (*RowError).Error() string
     func (*RowError).Unwrap() error
 
-type Savepoint func(context.Context, func(*data.Scope) error) error
+type Savepoint func(context.Context, func(*data/transaction.Scope) error) error
 ~~~

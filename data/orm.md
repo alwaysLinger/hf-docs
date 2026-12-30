@@ -22,7 +22,7 @@ import (
     "time"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/data"
+    "github.com/hyperf/hf/data/transaction"
     "github.com/hyperf/hf/orm"
 )
 
@@ -51,7 +51,7 @@ func AddProduct(ctx context.Context, _ []string, db *sql.DB) (string, error) {
         return "", err
     }
     row := models.Product{ID: 42, CategoryID: 7, Title: "茶杯"}
-    out := data.Within(ctx, db, func(tx *data.Scope) error {
+    out := transaction.Within(ctx, db, func(tx *transaction.Scope) error {
         return products.Create(ctx, tx, row)
     })
     if out.Err != nil {
@@ -94,24 +94,24 @@ import (
     "database/sql"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/data"
+    "github.com/hyperf/hf/data/transaction"
 )
 
-func renameProduct(ctx context.Context, db *sql.DB, before models.Product, title string) data.Outcome {
+func renameProduct(ctx context.Context, db *sql.DB, before models.Product, title string) transaction.Outcome {
     products, err := productModel()
     if err != nil {
-        return data.Outcome{State: data.NotStarted, Err: err}
+        return transaction.Outcome{State: transaction.NotStarted, Err: err}
     }
     edit, err := products.Track(before, func(p models.Product) models.Product { return p })
     if err != nil {
-        return data.Outcome{State: data.NotStarted, Err: err}
+        return transaction.Outcome{State: transaction.NotStarted, Err: err}
     }
     next := edit.Current()
     next.Title = title
     if err := edit.Replace(next); err != nil {
-        return data.Outcome{State: data.NotStarted, Err: err}
+        return transaction.Outcome{State: transaction.NotStarted, Err: err}
     }
-    return data.Within(ctx, db, func(tx *data.Scope) error {
+    return transaction.Within(ctx, db, func(tx *transaction.Scope) error {
         return edit.Save(ctx, tx)
     })
 }
@@ -252,31 +252,31 @@ import (
     "database/sql"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/data"
+    "github.com/hyperf/hf/data/transaction"
     "github.com/hyperf/hf/hftest/factory"
 )
 
-func createProducts(ctx context.Context, db *sql.DB) data.Outcome {
+func createProducts(ctx context.Context, db *sql.DB) transaction.Outcome {
     products, err := productModel()
     if err != nil {
-        return data.Outcome{State: data.NotStarted, Err: err}
+        return transaction.Outcome{State: transaction.NotStarted, Err: err}
     }
     base := factory.New(func(id uint64) models.Product {
         return models.Product{ID: id, CategoryID: 7, Title: "茶杯"}
     })
     rows, err := base.MakeMany(101, 3)
     if err != nil {
-        return data.Outcome{State: data.NotStarted, Err: err}
+        return transaction.Outcome{State: transaction.NotStarted, Err: err}
     }
-    return data.Within(ctx, db, func(tx *data.Scope) error {
+    return transaction.Within(ctx, db, func(tx *transaction.Scope) error {
         return factory.CreateMany(ctx, tx.Nested, rows, products.Create)
     })
 }
 ~~~
 
-在测试中调用 `out := createProducts(t.Context(), db)`。应得到 `out.State == data.Committed` 且 `out.Err == nil`，再用独立写连接确认三行都已入库。SQL Server 要传 `tx.NestedSQLServer`。
+在测试中调用 `out := createProducts(t.Context(), db)`。应得到 `out.State == transaction.Committed` 且 `out.Err == nil`，再用独立写连接确认三行都已入库。SQL Server 要传 `tx.NestedSQLServer`。
 
-对于使用复合主键的流水记录，可传入签名为 `func(context.Context, *data.Scope, Row) error` 的业务写入函数。
+对于使用复合主键的流水记录，可传入签名为 `func(context.Context, *transaction.Scope, Row) error` 的业务写入函数。
 
 `CreateMany` 按顺序写入，整批共用一个保存点，每行仍执行模型事件。如果商品编号 103 与已有记录冲突，错误中的 `row 3` 指批内第 3 行。行号从 1 开始，与商品编号不同。
 
@@ -286,4 +286,4 @@ func createProducts(ctx context.Context, db *sql.DB) data.Outcome {
 
 示例将错误返回给外层，整个事务回滚。若要保留本批之前的写入，只有在局部回滚和保存点清理都成功后，才可处理预期冲突并继续。遇到[保存点失败或整笔事务失效](database.md#区分局部回滚与事务失效)时，原来的 `Scope` 会拒绝后续读写。将错误返回给外层，保留行号和底层原因。
 
-空批次不会建立保存点。取消后停止后续写入，最终结果以 `data.Within` 为准。`Committed` 带回调错误表示数据已提交，`Unknown` 需要先核对写入结果。两种情况都不要自动重试。
+空批次不会建立保存点。取消后停止后续写入，最终结果以 `transaction.Within` 为准。`Committed` 带回调错误表示数据已提交，`Unknown` 需要先核对写入结果。两种情况都不要自动重试。
