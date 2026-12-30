@@ -65,12 +65,17 @@ func Set(ctx context.Context, key string, value any) error
 
 [首次分发](../../core/events.md#选择首次发布的时机)会固定该名称的监听器队列。之后普通 `On` 即使成功返回，也不能改变已固定的队列。装配时可用 `BeginBinding` 禁止提前分发，若注册涉及任一已固定队列，整次注册失败。一次只能进行一轮绑定，成功开始后务必调用返回的 `finish`，重复结束是安全的。
 
+要按需构造事件内容，可调用 `Dispatcher` 或 `NamedDispatcher` 的 `DispatchLazy(ctx, name, build)`。已有应用请先[核对依赖版本](README.md#确认应用实际使用的版本)。事件名为空、`build` 为 `nil` 或命名分发器仍在绑定监听器时，调用返回错误，不执行 `build`，也不会固定新的队列。
+
+`DispatchLazy` 与 `Dispatch` 共用同一份监听器队列。没有监听器时，首次分发仍会固定空队列，随后直接返回 `nil`。有监听器时，分发器在释放注册锁后同步调用一次 `build`，同一次分发的监听器共享返回值。执行顺序、停止传播和错误处理与 `Dispatch` 一致。直接调用分发器时，构造函数和监听器的 panic 会向外传播。不要把必须执行的业务操作放进 `build`。
+
 ~~~text
 func New() *Dispatcher
 func NewNamed(matches map[string][]string) (*NamedDispatcher, error)
 
 type Dispatcher struct
     func (*Dispatcher).Dispatch(ctx context.Context, name string, payload any) error
+    func (*Dispatcher).DispatchLazy(ctx context.Context, name string, build func() any) error
     func (*Dispatcher).On(name string, priority int, listener Listener) error
 
 type Listener func(context.Context, any) error
@@ -78,6 +83,7 @@ type Listener func(context.Context, any) error
 type NamedDispatcher struct
     func (*NamedDispatcher).BeginBinding() (finish func(), err error)
     func (*NamedDispatcher).Dispatch(ctx context.Context, name string, payload any) error
+    func (*NamedDispatcher).DispatchLazy(ctx context.Context, name string, build func() any) error
     func (*NamedDispatcher).On(name string, priority int, listener Listener) error
 
 type Stoppable interface{IsPropagationStopped() bool}
