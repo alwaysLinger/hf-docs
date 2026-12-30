@@ -155,6 +155,7 @@ hf update --check --channel main --direct
 | `hf make api users` | 创建 HTTP API |
 | `hf make command ping`、`hf make command "report daily"` | 创建单词或多词命令，生成时将完整命令名作为一个参数传入 |
 | `hf make middleware note`、`hf make request note` | 创建中间件及请求校验函数，在处理器中显式使用 |
+| `hf make request --patch product` | [生成 PATCH 请求](generators.md#生成-patch-请求)，区分省略、零值和可空字段的 `null` |
 | `hf make listener note`、`hf make aspect note` | 创建事件与监听器、示例服务与切面，见[组合示例](generators.md) |
 | `hf make rpc echo` | 注册 RPC 方法 |
 | `hf make job notify`、`hf make consumer inbox` | 生成任务与消费入口 |

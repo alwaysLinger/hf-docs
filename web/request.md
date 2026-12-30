@@ -15,6 +15,8 @@
 
 要接收带有 `text` 字段的 JSON，可用 `hf make request note` 生成 `modules/request_note/entry.go`。生成的 `Bind` 接受请求和授权函数，缺省授权会拒绝请求。按业务需要修改字段和规则，再在处理器里调用。详见[请求校验示例](../quick-start/generators.md)。
 
+要保留局部更新中每个字段的传入状态，可以用 [`hf make request --patch product`](../quick-start/generators.md#生成-patch-请求) 创建带 `web.Optional` 字段的请求模块。生成后在自己的 PATCH 处理器中调用 `request_product.Bind(r, authorize)`，按[字段是否传入](#用-patch-区分省略和零值)构造修改集。
+
 ## 指定每个字段的来源
 
 在[路由示例](routing.md)的 `modules/app/preview.go` 中加入以下处理器。它只回显校验后的数据，适合先确认客户端请求格式。

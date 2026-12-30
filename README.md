@@ -34,7 +34,7 @@
 ## HTTP 服务
 
 - [路由](web/routing.md) · 注册处理函数、路径参数和路由组
-- [请求](web/request.md) · 绑定输入、[用 PATCH 区分省略和零值](web/request.md#用-patch-区分省略和零值)、校验和文件上传
+- [请求](web/request.md) · 绑定输入、[生成 PATCH 请求](quick-start/generators.md#生成-patch-请求)、[用 PATCH 区分省略和零值](web/request.md#用-patch-区分省略和零值)、校验和文件上传
 - [响应](web/response.md) · 返回正文、JSON、重定向和错误
 - [中间件](web/middleware.md) · 控制请求进入处理器的顺序
 

@@ -94,3 +94,56 @@ curl -i -H 'Content-Type: application/json' -d '{"text":"  "}' http://127.0.0.1:
 ~~~
 
 第一次返回状态码 200、响应头 `X-Content-Type-Options: nosniff` 和正文 `{"characters":2}`。第二次在请求校验时被拒绝，最小应用的 JSON 异常处理器返回 422，切面和监听器均不会执行。用 Ctrl+C 停止服务。
+
+## 生成 PATCH 请求
+
+在应用根目录执行以下命令。先确认工具帮助列出 `--patch`，并且应用依赖提供 `web.Optional`。
+
+~~~sh
+hf help make request
+go doc github.com/hyperf/hf/web.Optional
+hf make request --patch product
+~~~
+
+在父目录也可以执行 `hf make request --patch product demo`。若项目缺少 `web.Optional`，生成器会报错，保留原有依赖版本。升级 CLI 不会替换应用运行时。
+
+命令创建 `modules/request_product/entry.go`，其中的 `Bind` 使用 `web.Bind` 读取 JSON。三个字段均可省略。`enabled` 接受布尔值，`quota` 接受有符号 64 位整数，`remark` 接受最多 500 个 Unicode 码点的字符串或 `null`。未知键、重复键、类型错误以及前两个字段的 `null` 都会被拒绝。普通的 `hf make request product` 仍生成处理 `text` 的模板，两种模板共用目标目录，请选用其中一种。
+
+在应用根目录新建 `modules/request_product/entry_test.go` 验证授权与输入。此处仅在测试中使用 `validation.Allow`。
+
+~~~go
+package request_product
+
+import (
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/hyperf/hf/validation"
+)
+
+func TestProductPatch(t *testing.T) {
+	request := func() *http.Request {
+		r := httptest.NewRequest("PATCH", "/products/42", strings.NewReader(`{"enabled":false,"remark":null}`))
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+	if _, err := Bind(request(), nil); !errors.Is(err, validation.ErrUnauthorized) {
+		t.Fatalf("missing policy: %v", err)
+	}
+	input, err := Bind(request(), validation.Allow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	enabled, set := input.Enabled.Get()
+	_, quotaSet := input.Quota.Get()
+	remark, clear := input.Remark.Get()
+	if !set || enabled || quotaSet || !clear || remark != nil {
+		t.Fatal("expected false, omitted quota and explicit null")
+	}
+}
+~~~
+
+在应用根目录运行 `go test -v ./modules/request_product`，预期 `TestProductPatch` 通过。生成器不注册路由或写入数据库。在自己的处理器中调用 `request_product.Bind(r, authorize)`，先检查错误，再按字段权限与 `Get()` 的第二个返回值构造修改集。参见 [PATCH 绑定示例](../web/request.md#用-patch-区分省略和零值)和[带条件的局部更新](../data/database.md#带条件的局部更新)。
