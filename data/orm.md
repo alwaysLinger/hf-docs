@@ -103,7 +103,9 @@ func createProducts(ctx context.Context, db *sql.DB) data.Outcome {
 
 在测试里调用 `out := createProducts(t.Context(), db)`。预期 `out.State == data.Committed` 且 `out.Err == nil`，用独立写连接复查三行。SQL Server 要传 `tx.NestedSQLServer`。复合主键流水可传业务写入函数，签名为 `func(context.Context, *data.Scope, Row) error`。
 
-`CreateMany` 按顺序写入，整批使用一个保存点，每行仍执行模型事件。第 3 行失败时，错误含 `row 3`，可用 `errors.Is` 检查原错。保存点回滚成功后，本批写入和提交钩子都会撤销，已执行的外部操作不会撤销。上例把错误返回给外层，整个事务回滚。若业务允许保留批次之前的写入，可在外层处理预期错误并继续。保存点管理失败时外层仍不能提交。
+`CreateMany` 按顺序写入，整批使用一个保存点，每行仍执行模型事件。若编号 103 与已有记录冲突，先导入标准库 `errors`，声明 `var row *factory.RowError`。当 `errors.As(out.Err, &row)` 为真时，`row.Row` 给出从 1 开始的批内位置，本例为 3，与商品编号 103 不同。通过 `row.Err` 可直接取得该行错误，也可继续对 `out.Err` 使用 `errors.Is` 或 `errors.As` 检查底层原因。批次开始前的错误没有行号。
+
+保存点回滚成功后，本批写入和提交钩子都会撤销，已执行的外部操作不会撤销。上例把错误返回给外层，整个事务回滚。若业务允许保留批次之前的写入，可在外层处理预期错误并继续。保存点管理失败时外层仍不能提交。
 
 空批次不打开保存点。取消后停止后续写入，最终状态以 `data.Within` 为准。若 `Committed` 带回调错误，数据已经提交。遇到 `Unknown` 先核对写入结果，两种情况都不要自动重试。
 

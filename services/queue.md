@@ -83,7 +83,15 @@ go run . jobs status report-01
 
 ## 测试队列发布
 
-让待测代码接收 `queue.Publisher`。在测试文件中导入 `github.com/hyperf/hf/hftest/fake`，用 `fake.NewPublisher(errBusy, nil)` 让第一次有效发布失败、第二次成功。第 3 次有效发布返回 `fake.ErrUnexpectedCall`。此时 `Attempts()` 有 3 项，`Published()` 只有 1 项。若不限制次数，用 `fake.NewPublisher()`。只允许一次成功时传入一个 `nil`。
+让待测代码接收 `queue.Publisher`。在测试文件中导入 `github.com/hyperf/hf/hftest/fake`，用 `jobs := fake.NewPublisher(errBusy, nil)` 让第一次有效发布失败、第二次成功。等待所有发布调用结束后检查 `jobs.Verify()`，它不会清空记录。
+
+| 有效发布次数 | `jobs.Verify()` 的结果 |
+| --- | --- |
+| 1 | 返回错误，还剩一个预设结果 |
+| 2 | 返回 `nil`，两项预设均已使用 |
+| 3 | 第三次发布返回 `fake.ErrUnexpectedCall`。即使业务忽略该错误，仍可用 `errors.Is(jobs.Verify(), fake.ErrUnexpectedCall)` 识别超发 |
+
+另用 `jobs.Attempts()` 核对每次尝试的错误，用 `jobs.Published()` 核对成功消息的 ID 和内容。上表的第 2、3 种情况都只接受了一条消息。无限制时用 `fake.NewPublisher()`，此时 `Verify()` 始终返回 `nil`。只预期一次成功时用 `fake.NewPublisher(nil)`。
 
 已取消的调用和无效消息也会记录尝试，但不消耗预设。相同 ID 不会自动去重。传入消息和读取快照时都会复制 `Payload`。需要验证任务处理时，将捕获的消息交给 `Worker.Handle`。发布记录不能证明消息代理已持久化或消费者已确认。使用具体驱动的命令仍需隔离服务验证。
 

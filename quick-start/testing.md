@@ -74,7 +74,7 @@ go test -race -count=1 ./...
 
 `rows, err := paid.MakeMany(101, 3)` 只在内存中生成编号 101、102、103。零条返回空切片，负数和序号溢出会在构造前返回错误。多个 `State` 按声明顺序执行。需要固定时间时，在构造函数中使用测试提供的时间值。每次构造应分配独立的切片、映射和指针，工厂不会深拷贝引用字段。
 
-写入隔离库时，参见[在测试中批量创建商品](../data/orm.md#在测试中批量创建商品)。测试事务只覆盖通过该事务执行的 SQL。若 HTTP 或命令自行提交，请在独立测试库中复核并清理。
+写入隔离库时，可用 `errors.As` 提取 `*factory.RowError`，定位批次内的失败行，参见[在测试中批量创建商品](../data/orm.md#在测试中批量创建商品)。测试事务只覆盖通过该事务执行的 SQL。若 HTTP 或命令自行提交，请在独立测试库中复核并清理。
 
 ## 验证出站请求和通知
 
@@ -162,7 +162,7 @@ go test -race -count=1 -run '^TestNotify$' -v .
 
 ### 判断通知是否到达
 
-用 `jobs.Attempts()` 检查每次发布及其错误，`jobs.Published()` 只包含成功接受的消息。用 `events.Count(name)` 同时核对次数和名称是否已登记。详见[测试队列发布](../services/queue.md#测试队列发布)和[事件计数](../core/events.md#在测试中统计事件)。
+在上例中，若 `go doc github.com/hyperf/hf/hftest/fake.Publisher.Verify` 可用，可在两次调用后加上 `if err := jobs.Verify(); err != nil { t.Fatal(err) }`，检查是否恰好用完队列发布预设。仍要用 `jobs.Attempts()` 检查每次发布及其错误，`jobs.Published()` 只包含成功接受的消息。用 `events.Count(name)` 同时核对次数和名称是否已登记。详见[测试队列发布](../services/queue.md#测试队列发布)和[事件计数](../core/events.md#在测试中统计事件)。
 
 测试现有业务对象时通过构造函数传入依赖。若需要验证生成的装配，只在独立的临时应用中声明测试 provider 和监听器，再运行 `hf generate .`、`hf check .`，由 `wired.Build` 启动。普通项目沿用生产配置，应用启动后不再更换绑定。
 
