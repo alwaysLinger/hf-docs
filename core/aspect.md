@@ -136,3 +136,36 @@ ReadThrough  结束审计
 - `orphan`：已删除全部 `//hyperf:weave` 目标但旧包装文件仍在，按[迁移指南](aop-migration.md#更换目标和切面)核对后移除。
 
 自建检查工具依赖完整 HF 模块时，也可导入 `github.com/hyperf/hf/weaving` 调用 `weaving.Inspect(dir, files)`。
+
+## 升级后重新生成包装文件
+
+如果 `hf weave` 或 `hf generate` 提示 `refusing to overwrite unrecognized file`，先停止生成。旧版工具写入的文件头可能与当前版本不同。不要手改文件头来绕过检查。
+
+在应用副本中核对文件头、版本记录和本地差异。确认文件只包含工具生成的包装方法，且包里仍有 `//hyperf:weave` 目标后，再按下面的步骤操作。若有手写代码或来源不明，保留原文件，先查明原因。已经移除全部目标时按[迁移指南](aop-migration.md#更换目标和切面)处理。
+
+下面以 `modules/catalog` 为例。在应用根目录运行，确保父目录可信、可写，期间没有其他进程修改这个包。备份目录会建在应用之外。多个包受影响时，逐包替换 `pkg` 并执行这一段。
+
+~~~sh
+(
+  set -eu
+  pkg=./modules/catalog
+  file="$pkg/zz_hyperf_weave.gen.go"
+  test -f "$file"
+  test ! -L "$file"
+  backup=$(mktemp -d ../hf-weave.XXXXXXXX)
+  printf '备份目录 %s\n' "$backup"
+  mv "$file" "$backup/"
+  hf weave "$pkg"
+)
+~~~
+
+确认各包都已生成新包装，逐一与备份比较，核对方法、切面顺序和导入路径。任一步失败时停止，保留备份。修正问题后，在应用根目录重新生成整套装配并检查。
+
+~~~sh
+hf generate .
+hf check .
+hf aop check ./modules/catalog
+hf test -count=1 ./...
+~~~
+
+将检查命令中的路径换成自己的包。每个包装文件都应显示 `current`，应用测试应通过。需要回退时，恢复原工具和应用副本，包括原包装文件、依赖和装配清单。

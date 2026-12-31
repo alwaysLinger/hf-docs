@@ -79,7 +79,7 @@
 | `hf make job notify`、`hf make consumer inbox` | 生成任务与消费入口 |
 | `hf make model`、`hf make migration` | 根据表结构生成模型或迁移，见[模型](../data/orm.md)和[迁移](../data/migrations.md) |
 
-生成器创建的业务源码可以直接编辑。`hf make` 会更新装配。手动改动声明后，运行 `hf generate .` 刷新 `wired/zz_hyperf.gen.go` 和 `wired/manifest.json`。如需单独刷新一个包的 `zz_hyperf_weave.gen.go`，可运行 `hf weave ./modules/orders`，将路径替换为实际使用切面的包。
+生成器创建的业务源码可以直接编辑。`hf make` 会更新装配。手动改动声明后，运行 `hf generate .` 刷新 `wired/zz_hyperf.gen.go` 和 `wired/manifest.json`。如需单独刷新一个包的 `zz_hyperf_weave.gen.go`，可运行 `hf weave ./modules/orders`，将路径替换为实际使用切面的包。若工具拒绝覆盖现有包装文件，先[核对并备份原件](../core/aspect.md#升级后重新生成包装文件)。
 
 ### 单独指定生成包名
 

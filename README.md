@@ -17,7 +17,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | 在独立应用里验证缓存、队列、限流、调度和 OpenAPI | [运行组件示例](quick-start/testing.md#运行组件示例) |
 | 诊断环境或在 CI 里处理错误 | [工具链、工作区和 JSON 输出](quick-start/cli.md#环境诊断与-json-输出) |
 | 升级工具或应用 | [更新与回滚 hf](quick-start/cli.md#更新-hf) · [评估应用升级](quick-start/install.md#评估应用升级) · [匹配工具与运行时](quick-start/install.md#匹配工具与运行时) · [变更记录](https://github.com/hyperf/hf/blob/main/CHANGELOG.md) |
-| 迁移旧项目 | [带 `src` 的包路径](quick-start/install.md#从-src-布局迁移) · [旧模块名](quick-start/install.md#从旧模块迁移) · [冒号命令](quick-start/cli.md#多词命令与旧项目升级) |
+| 迁移旧项目 | [带 `src` 的包路径](quick-start/install.md#从-src-布局迁移) · [旧版切面包装文件](core/aspect.md#升级后重新生成包装文件) · [冒号命令](quick-start/cli.md#多词命令与旧项目升级) |
 | 使用编程助手 | [安装 hf-assistant](quick-start/skills.md) · [离线示例](quick-start/skills.md#按任务查阅离线示例) · [从旧版迁移](quick-start/skills.md#升级与回退) |
 
 除非章节明确沿用前例，每个示例都从独立应用开始。复用项目时，先检查模块名、命令、路由和端口是否冲突。涉及数据库或消息队列的示例，请使用隔离的开发环境。
