@@ -865,6 +865,8 @@ var _ = aop.Require(aop.Weave(
 | 应用根目录 `.hf/aop/<import-path>/bind.go` | 无侵入织入本模块包或第三方依赖（含 `hf go run main.go` 显式文件模式）；原生 `go build` 忽略 `.hf/aop`，外部 `Require` 仅在走 HF 工具链或 `hf aop check` 时生效 |
 | 外部组件源码自行声明的 `aop.Require` / 可选绑定 | 应用不会自动织入独立组件模块内部的绑定；组件内 `Require` 在生成/检查/构建时报错，可选绑定报 `dependency_binding` 警告（`--strict` 拒绝） |
 
+用 `hf go run main.go` 指定文件时，HF 按这些源文件所在目录最近的 `go.mod` 判断归属。例如，从应用根目录运行 `hf go run -trimpath ./standalone/main.go`，如果 `standalone` 有自己的 `go.mod`，就只应用父模块为该包声明的外部绑定。进入 `standalone` 后再运行 `hf go run main.go`，它自己的源码规则才生效。两种构建可以共用 Go 缓存，`TMPDIR` 的位置不影响判断。
+
 应用为独立组件的 `Other` 声明外部切面时，同包 `Own` 的可选绑定仍不生效。组件注册的 `OnAnnotation` 监听器仍可供应用使用。若业务依赖 `Own` 的增强逻辑，须在应用的 `.hf/aop/<组件包路径>/bind.go` 中明确声明该绑定，或由组件直接调用切面逻辑。
 
 默认从当前模块查找 `.hf/aop`。父目录中自动发现的 `go.work` 不会替换模块的绑定目录。显式设置 `GOWORK=auto` 或指定 `go.work` 的绝对路径时，HF 同时查找模块和工作区。只有一处有 `bind.go` 就使用该处。两个不同目录都有绑定文件时，检查与构建都会报错，即使构建标签排除了其中的文件。将规则集中到一处，或指定 `GOWORK=off` 只使用当前模块。
@@ -1050,7 +1052,8 @@ HF 对核心场景设置了严格的自动化分配门禁（跨 Go 1.26 / 1.27 /
 ### 13.2 完整限制清单
 
 - **同步生命周期**：禁止 `go` 使用 `p`，禁止把 `p` 存进全局变量、结构体字段、切片/map、channel 或延迟返回的闭包，禁止类型转换（`any(p)` / `aop.Point(p)`）及 `append`/`new`/`panic` 等 builtin 传递 `p`。
-- **`defer` 只读**：`defer`（含 `defer` 调用的同包辅助函数）中允许读取 `Meta`、`Arg`、`Result`、`Receiver`、`Annotation`，禁止 `SetArg`、`SetValue`、`SetResult`、`Proceed`、`ProceedContext`。通过函数变量或无法确认只读的辅助函数延迟传递 `Point` 也会被拒绝。
+- **参数和返回值**　不要把 `p` 或其别名赋给闭包的具名返回值，也不要用 `SetArg`、`SetValue`、`SetResult` 把它写入业务数据。直接写入 `Point` 时，即使业务类型为 `any`，编译期检查也会拒绝。通过函数变量间接调用这些写入函数时，传入 `Point` 或 `*Point` 会在修改槽位前触发 panic。要保留方法名，先读出 `p.Meta().Method`。
+- **延迟调用只读**　`defer` 中可以读取 `Meta`、`Arg`、`Result`、`Receiver`、`Annotation`。例如，`defer audit.LogTag[Tag](p)` 可以调用跨包泛型函数，HF 会用实际的 `Tag` 类型检查函数体。禁止延迟调用 `SetArg`、`SetValue`、`SetResult`、`Proceed`、`ProceedContext`，也不能把 `Point` 延迟传给函数变量或无法确认只读的辅助函数。
 - **目标与参数边界**：不支持织入 `init` 函数和函数体直接调用 `recover()` 的目标（切面内部可以正常 `recover()` 下游 panic）；匿名参数（`func Foo(int)`）与空白参数（`_ int`）不能通过 `Arg` 按名访问。
 - **构建入口与可复现构建**：必须通过 `hf go` / `hf test` / `hf build` 构建；织入带版本号的第三方依赖时，HF 会在用户缓存目录（`hf/aop/v1`）生成只读替换副本，同一缓存根目录下重复构建字节一致，跨机器要实现字节级可复现构建需统一缓存根目录（`HOME` / `XDG_CACHE_HOME` / `LocalAppData`）。
 
@@ -1079,6 +1082,8 @@ hf aop gen [--style struct|func] [--name NAME] [--dry-run] [PKG] TGT # 生成切
 hf aop sync [--check] [PACKAGE]                                      # 同步或校验源码注释快照
 hf aop clean [PACKAGE]                                               # 清理源码注释快照
 ~~~
+
+同一个应用包可以同时有源码绑定和 `.hf/aop` 外部绑定。修改任意一处后，先用 `hf aop explain` 核对顺序，再运行 `hf aop sync --check`。快照过期时，运行 `hf aop sync` 更新注释，或用 `hf aop clean` 清除快照。同步和清理只改本模块的真实源文件，外部依赖和绑定文件保持原样。`hf aop gen --dry-run` 也可以为这类本地包里的目标预览切面模板。
 
 ### 14.2 `hf aop check` 静态检查与 JSON 输出
 
