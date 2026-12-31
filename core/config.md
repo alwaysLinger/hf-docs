@@ -93,6 +93,42 @@ HF_CFG__COMPONENTS__MAILER__LIMIT=5 go run . mailer info
 
 当前生成器在运行时支持 `kernel.BuildContext` 时提供 `wired.BuildContext(ctx)`。应用可以传入有期限的启动上下文，`wired.Build()` 仍可直接使用。加载器按顺序执行，遇到错误即终止。提供器应主动响应取消并释放临时资源。返回错误的诊断隐藏原错误文本，调用方仍可用 `errors.Is` 或 `errors.As` 识别原因。启动上下文的有效期见[生命周期](lifecycle.md)。
 
+### 单独验证配置挂载
+
+生成器用 [`config/provider`](../api/go/configuration.md#configprovider) 合并默认值。包名仍是 `provider`。同一文件也要使用 [`di.Provider`](../api/go/configuration.md#di) 注册服务时，可以给配置包取别名 `configprovider`。组装服务和加载配置各有自己的入口。
+
+要单独检查一个提供器的挂载位置，把以下测试保存为应用根目录的 `config_mount_test.go`。测试直接调用装配函数，不需要启动服务。
+
+~~~go
+package main
+
+import (
+	"context"
+	"testing"
+
+	"github.com/hyperf/hf/config"
+	configprovider "github.com/hyperf/hf/config/provider"
+)
+
+func TestConfigMount(t *testing.T) {
+	values, err := configprovider.AssembleContext(t.Context(), configprovider.Component{
+		Name: "mailer",
+		Path: "shop.mailer",
+		Load: func(context.Context) (map[string]any, error) {
+			return map[string]any{"limit": 3}, nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := config.New(values).Get("shop.mailer.limit", 0); got != 3 {
+		t.Fatalf("limit = %v, want 3", got)
+	}
+}
+~~~
+
+运行 `GOWORK=off go test -count=1 config_mount_test.go`，应看到 `ok`。`Name` 用于标识提供器，`Path` 决定值的挂载位置。若遇到缺少配置装配包的错误，先[核对 CLI 与运行时](../quick-start/install.md#匹配工具与运行时)，保留 `//hyperf:component` 声明及相应的空白导入。
+
 ## 按环境覆盖配置
 
 在一个本地配置提供器上写 `//hyperf:config profile`，即可启用环境配置。可以同时指定优先级和挂载路径。每个应用只允许一处声明 `profile`，外部组件不能代为启用。未启用时，装配器只加载 Go 提供器的默认值，内核仍读取专用运行参数。

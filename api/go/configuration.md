@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`config`](#config) · [`configcenter`](#configcenter) · [`provider`](#provider) · [`di`](#di)
+[`config`](#config) · [`configcenter`](#configcenter) · [`config/provider`](#configprovider) · [`di`](#di)
 
 ## config
 
@@ -151,9 +151,11 @@ type ZooKeeper struct
     func (ZooKeeper).Fetch(ctx context.Context) (Snapshot, error)
 ~~~
 
-## provider
+## config/provider
 
-`github.com/hyperf/hf/provider` · [源码](https://github.com/hyperf/hf/tree/main/provider)
+`github.com/hyperf/hf/config/provider` · [源码](https://github.com/hyperf/hf/tree/main/config/provider)
+
+默认包名是 `provider`。同时使用配置提供器和其他服务提供器时，可用 `configprovider` 作为导入别名。[`di.Provider`](#di) 用于注册服务，配置装配由本包完成。
 
 合并组件默认值时，`Merge` 递归合并映射，顺序追加列表，把同名标量收集成列表。例如两个提供器分别给 `port` 填入 80 和 81，结果是含两个值的列表。输入映射和切片不会被改写，数值索引应使用 `[]any`。`LoadProviders` 按顺序调用非空提供器再合并，重复登记会重复调用，panic 会向上传播。
 

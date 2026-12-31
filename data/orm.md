@@ -240,6 +240,39 @@ func hasCups[T any](ctx context.Context, db database.Executor, products orm.Mode
 
 遇到 JSON 或自定义字段时，可以手写 `database.Model`。`Values` 按列顺序返回非主键参数，`Dest` 先返回主键指针，再返回各列指针。对于 `orm.JSON[T]`，`Valid=false` 表示 SQL NULL，有效 JSON 文档中的 `null` 则是一个 JSON 值。
 
+## 提交后更新 Elasticsearch 索引
+
+商品改名后，如果先写搜索索引再提交数据库，事务回滚时搜索结果就会显示错误的标题。用 [`elasticsearch/projection`](../api/go/orm.md#elasticsearchprojection) 把变更登记在当前事务上。只有外层事务确认提交，框架才会把快照写入索引。
+
+假设应用已有指向商品索引的别名 `products`，映射允许字符串字段 `title` 和布尔字段 `hf_deleted`。把下面的函数放到 `modules/app/index.go`。调用方在应用启动时通过 [`elasticsearch.New`](../api/go/orm.md#elasticsearch) 建立客户端，停止时调用 `Close`。框架的最小随附运行时也包含这两个包。
+
+~~~go
+package app
+
+import (
+	"errors"
+
+	"github.com/hyperf/hf/database/transaction"
+	"github.com/hyperf/hf/elasticsearch"
+	"github.com/hyperf/hf/elasticsearch/projection"
+)
+
+func StageProductTitle(tx *transaction.Scope, client *elasticsearch.Client,
+	id string, version int64, title string) error {
+	if client == nil {
+		return errors.New("missing Elasticsearch client")
+	}
+	p := projection.Projector{Engine: client, Index: "products"}
+	return p.AfterCommit(tx, projection.Change{
+		ID: id, Version: version, Fields: map[string]any{"title": title},
+	})
+}
+~~~
+
+在事务回调里完成 SQL 更新后，传入同一个 `tx` 和刚写入的版本号，将函数返回的错误交给外层事务。登记时立即序列化字段，回滚到保存点会移除该层登记的变更。`Version` 必须为正整数，同一商品的每次变更都要递增。删除使用 `Deleted: true`，恢复时写入更高版本的完整字段。不要自行设置 `hf_deleted`。
+
+在隔离环境分别提交和回滚一次改名。用 `client.Refresh(ctx, "products")` 刷新，再用 `p.Search` 查询商品，确认只出现已提交的标题。若 `Outcome.State` 已为 `transaction.Committed` 而 `Outcome.Err` 非空，先核对失败原因，不要重跑商品更新。可用 `errors.As` 提取 `*projection.Failed` 检查逐项状态，传输失败时还需核对实际写入结果。必须可靠补发时，用[事务发件箱](../services/queue.md#用事务-outbox-补发通知)在同一事务内记录变更。
+
 ## 在测试中批量创建商品
 
 在同一商品应用的 `modules/app/products_test.go` 中加入以下辅助函数。请使用已建表的独立测试库，确保编号 101–103 可用。运行 `go list github.com/hyperf/hf/hftest/factory` 可确认当前依赖包含[测试工厂](../quick-start/testing.md#准备可复现的测试数据)。

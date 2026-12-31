@@ -118,7 +118,7 @@ go install -trimpath "github.com/hyperf/hf/cmd/hf@${version:?set version}"
 (cd pinned && go test -mod=readonly ./...)
 ~~~
 
-输出应包含 `framework github.com/hyperf/hf` 和目标版本。固定模块工程没有随附的 `framework/`，首次构建需要能下载依赖。
+输出应包含 `framework github.com/hyperf/hf` 和目标版本。固定模块工程没有随附的 `framework/`，首次构建需要能下载依赖。用主线 CLI 创建项目时，指定的模块须提供 [`config/provider`](../api/go/configuration.md#configprovider)，包括最小应用和默认订单应用。
 
 ### 核对固定模块的客户端配置
 
@@ -127,6 +127,30 @@ go install -trimpath "github.com/hyperf/hf/cmd/hf@${version:?set version}"
 如果固定的旧版缺少模板所需组件，`hf new` 会返回 `framework_incompatible`。选择具备这些组件的兼容版本，或省略 `--require` 使用当前 CLI 随附的运行时。工具不会自动替换你指定的模块。启用队列时，固定的模块还须提供 [`queue/redisjob`](../api/go/queue.md#queueredisjob)。
 
 已有工程的构造函数不会随 CLI 升级自动改变。在临时目录按原选项创建参考工程，比较 `modules/app` 的组件导入和客户端创建逻辑。切换逻辑库前先核对旧库的缓存、未处理消息与写入方，按业务安排迁移或排空。回退时同时恢复应用代码和配置。
+
+## 匹配工具与运行时
+
+`hf update` 只替换 CLI。已有项目仍从 `go.mod` 选定的框架加载依赖。即使业务没有显式导入配置提供器，生成的装配也要使用它。当前工具使用 `github.com/hyperf/hf/config/provider`，迁移前的工具使用 `github.com/hyperf/hf/provider`。两代工具和运行时混用时，`hf generate`、`hf check`、`hf run` 或 `hf build` 都可能失败。已经构建好的程序能够启动，也不能说明当前工具可以重新构建它。
+
+如果 `hf check --json` 或 `hf new --json --require …` 报 `framework_incompatible` 且消息含 `config/provider`，先核对实际使用的工具和模块。下面的命令在已有应用根目录执行，最后一条检查主线所需的包能否解析。
+
+~~~sh
+command -v hf
+hf version
+GOWORK=off go list -mod=readonly -m -json github.com/hyperf/hf
+GOWORK=off go list -mod=readonly github.com/hyperf/hf/config/provider
+~~~
+
+如果模块有 `Replace`，先核对替换目标。最后一条命令应输出 `github.com/hyperf/hf/config/provider`。若只提供旧路径，选择适合当前项目的处理方式。
+
+| 现状 | 操作 |
+| --- | --- |
+| 只更新了工具，暂时维持旧应用 | 改用原 CLI，或确认备份匹配后运行 [`hf update --rollback`](cli.md#更新-hf)。保持应用文件原样。 |
+| 准备升级随附运行时 | 在应用副本中，用目标 CLI 按原预设和组件选项生成对照项目。核对自有改动后整体替换 `framework/`，检查 `go.mod` 仍指向正确的目录。 |
+| 准备升级固定模块 | 在应用副本中将 `require` 更新为与 CLI 匹配的精确版本。核对本地替换项，下载目标模块并确认实际解析的版本。不要修改模块缓存。 |
+| 运行时已更新，旧工具仍查找旧路径 | 用 `command -v hf` 核对 PATH，换用目标版本的 CLI，再重新生成。需要恢复旧应用时连同运行时、依赖和生成物一起恢复。 |
+
+更新应用时，按[迁移表](../api/go/README.md#迁移已更名的包)修改自己的 Go 导入和调用。保留组件空白导入、标识和配置键。运行 `hf generate .` 更新装配，不要手改 `wired/` 或在新旧路径间复制包。继续按[升级和回退](#升级和回退)检查应用。
 
 ## 更新已安装的命令
 
@@ -171,7 +195,7 @@ cmp "$installed" "$trial/hf"
 diff -qr "$trial/before" .
 ~~~
 
-版本应恢复到升级前，两次比较仍应通过。可分别在升级前、升级后和回退后执行 `GOWORK=off go test -count=1 -mod=readonly ./...` 及同一条应用验收命令。离线测试需提前缓存依赖。测试若会写文件，请在另一份应用副本中运行。
+版本应恢复到升级前，两次比较仍应通过。可分别在升级前、升级后和回退后执行 `GOWORK=off go test -count=1 -mod=readonly ./...` 及同一条已构建程序的验收命令。若要验证新 CLI 从源码执行命令，请在另一份应用副本中先[匹配工具与运行时](#匹配工具与运行时)。离线测试需提前缓存依赖。
 
 正式更新时，先确认安装目录中已有的备份是否需要另存。每次成功替换（包括用 `-f` 重装）都会刷新唯一的备份。旧入口的备份请[核对后另存](cli.md#另存旧入口的备份)，不明文件保留原样并停止操作。确认后用 `hf update --version "$target"` 更新实际工具，需回退时用 `hf update --rollback`。应用的[依赖升级](#评估应用升级)和 [Skills 更新](skills.md#只更新技能)各自独立。
 
@@ -207,7 +231,7 @@ hf upgrade --plan --json .
 
 旧项目若在同一文件中使用 `data.Within` 和 `data.Record`，要分别导入 [`database/transaction`](../api/go/database.md#databasetransaction) 与 [`interop/orderstore`](../api/go/database.md#interoporderstore)。订单示例只随完整模块提供。仅需进程内缓存时，使用 [`cache/lru`](../data/cache.md#进程内-lru-缓存)，最小离线运行时也支持。核对应用自行注册的数据库驱动，避免遗漏过去间接注册的 MySQL 驱动。
 
-在工程副本使用目标 CLI 执行 `hf generate .`、`hf check .` 和 `GOWORK=off go test -mod=readonly ./...`，再运行应用自身的验收命令。
+先在工程副本中[匹配工具与运行时](#匹配工具与运行时)，用目标 CLI 执行 `hf generate .`、`hf check .` 和 `GOWORK=off go test -mod=readonly ./...`，再运行应用自身的验收命令。
 
 使用固定模块时，额外核对 `go list -m -json github.com/hyperf/hf` 的版本和替换路径，避免仍使用旧的本地运行时。
 
@@ -250,7 +274,7 @@ GOBIN="$old_bin" GOWORK=off go install github.com/hyperf/hf/src/cmd/hf@605c4902d
 ~~~
 
 1. 在独立副本中备份应用源码、生成清单、模块文件、随附运行时和原 CLI。用[按提交安装](#按提交安装)中的新入口安装目标版本的工具。在部署脚本和 CI 中同步更改 CLI 路径。
-2. 只在应用自有源码、测试和组件配置中把 HF 包前缀 `github.com/hyperf/hf/src/` 改为 `github.com/hyperf/hf/`。检查第三方组件是否已支持相同版本。保留应用自己的目录和其他依赖的导入路径。
+2. 只在应用自有源码、测试和组件配置中把 HF 包前缀 `github.com/hyperf/hf/src/` 改为 `github.com/hyperf/hf/`。再对照[包名迁移表](../api/go/README.md#迁移已更名的包)检查移动过的包。例如 `src/provider` 现在对应 `config/provider`。检查第三方组件是否已支持相同版本。保留应用自己的目录和其他依赖的导入路径。
 3. 固定模块项目在副本中将 `require` 更新为匹配的精确版本，并检查 `replace`。随附运行时项目用目标 CLI 按原预设和组件选项新建对照应用，核对本地改动后整体更新 `framework/`。不要将两代运行时合并到同一目录。
 4. 在应用副本中设置 `GOWORK=off`。使用旧式切面包装时，先逐包运行 `hf weave`。运行 `hf generate .` 和 `hf check .`，核对生成物与模块变动，再运行 `go test -mod=readonly ./...`。使用编译期切面时改用 `hf go test ./...`。对照原应用的命令、路由和业务测试。
 
@@ -312,7 +336,7 @@ python3 -B .github/checks/cli/cli6_distribution.py --remote "$(git rev-parse HEA
   --upgrade-from 8e199fe653f93293547ee88cd4cc241590958e45 > "$out/upgrade.json"
 ~~~
 
-脚本解析两个提交对应的精确模块版本，在随附运行时和固定模块两类应用中验证工具升级与离线回退。核对报告中的版本、工具及备份摘要、应用逐文件摘要，确认已安装的 Skills 和部署文件也保持原样。报告的 `isolation` 字段标明断网方式。另一个副本使用模拟的旧代理响应，再通过 `--direct` 查询实时主线，查询结果不会用于安装。
+脚本解析两个提交对应的精确模块版本，在随附运行时和固定模块两类应用中验证工具升级与离线回退。涉及配置装配包迁移时，分开核对旧应用原件的文件摘要、工具错配时的诊断，以及[更新依赖后的应用副本](#匹配工具与运行时)能否运行。核对报告中的版本、工具及备份摘要、应用逐文件摘要，确认已安装的 Skills 和部署文件也保持原样。报告的 `isolation` 字段标明断网方式。另一个副本使用模拟的旧代理响应，再通过 `--direct` 查询实时主线，查询结果不会用于安装。
 
 各份 JSON 分别记录宿主平台、工具链、版本、耗时、文件大小和 SHA-256。主模块 ZIP 需排除嵌套模块和 Git 工作树的 `.git` 指针文件，压缩后最多 8 MiB，展开后最多 16 MiB。`local-prebuilt` 使用本次生成的临时归档，`cross-build` 只检查目标文件的构建信息，`executed` 为 `false`。这些步骤不会上传程序或创建发行版。
 
