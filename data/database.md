@@ -151,13 +151,13 @@ func exportProducts[T any](ctx context.Context, db database.Executor, repo datab
 
 ## 选择事务包与驱动
 
-只需事务、保存点和提交回调时，导入 `github.com/hyperf/hf/data/transaction`。这个包不注册数据库驱动，也不依赖 Redis。应用要自行引入实际使用的驱动，或交给所选的数据库组件注册。
+只需事务、保存点和提交回调时，导入 `github.com/hyperf/hf/database/transaction`。这个包不注册数据库驱动，也不依赖 Redis。应用要自行引入实际使用的驱动，或交给所选的数据库组件注册。
 
-在应用根目录运行 `GOWORK=off go doc github.com/hyperf/hf/data/transaction.Within`。若当前运行时还没有这个包，先[升级项目依赖或随附源码](../quick-start/install.md#升级和回退)。只升级 CLI 不会改变已有应用。能看到函数签名后，再改用新包，将 `data.Within`、`*data.Scope` 等改为 `transaction.Within`、`*transaction.Scope`。若旧项目依赖隐式注册 MySQL 驱动，切换前先显式导入 `_ "github.com/go-sql-driver/mysql"`。
+在应用根目录运行 `GOWORK=off go doc github.com/hyperf/hf/database/transaction.Within`。若当前运行时还没有这个包，先[升级项目依赖或随附源码](../quick-start/install.md#升级和回退)。只升级 CLI 不会改变已有应用。能看到函数签名后，再改用新包，将 `data.Within`、`*data.Scope` 等改为 `transaction.Within`、`*transaction.Scope`。若旧项目依赖隐式注册 MySQL 驱动，切换前先显式导入 `_ "github.com/go-sql-driver/mysql"`。
 
 在应用入口目录运行 `GOWORK=off go list -deps .`，再用 `sql.Drivers()` 核对进程已注册的驱动。例如，只引入 `github.com/mattn/go-sqlite3` 驱动的最小 SQLite 应用应只列出 `sqlite3`，编译依赖中不应出现 MySQL 驱动和 Redis 客户端。启用 MySQL 或 Redis 组件的应用仍会引入相应依赖。
 
-原 `github.com/hyperf/hf/data` 包保留 `Within` 转发、四个事务状态常量以及 `State`、`Outcome`、`Scope`、`Hook` 类型别名。旧回调可继续使用。若代码依赖反射得到的包路径或 `%T` 输出，请核对类型的声明包已变为 `data/transaction`。完整模块的旧包还提供历史订单互通用的 `Open`、`Cache` 等接口，导入它仍会注册 MySQL 驱动并引入 Redis。随附运行时只保留旧包的事务接口。若要回退到没有新包的版本，先恢复旧导入和调用。
+旧包的事务别名和转发函数已移除。若代码还按反射得到的包路径查找类型，将 `Scope` 等类型的声明包更新为 `github.com/hyperf/hf/database/transaction`。若同时调用了订单示例中的 `Open`、`Cache` 等函数，请按[迁移表](../api/go/README.md#迁移已更名的包)分别修改。只有完整模块提供[订单互通示例](../api/go/database.md#interoporderstore)，应用自己的数据库连接可用[数据库组件](../api/go/database.md#componentsdatabase)创建。
 
 ## 显式事务
 
@@ -171,7 +171,7 @@ import (
     "database/sql"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/data/transaction"
+    "github.com/hyperf/hf/database/transaction"
 )
 
 func insertProduct(ctx context.Context, db *sql.DB, p models.Product) transaction.Outcome {
@@ -238,8 +238,8 @@ import (
 	"errors"
 	"math"
 
-	"github.com/hyperf/hf/data/transaction"
 	"github.com/hyperf/hf/database"
+	"github.com/hyperf/hf/database/transaction"
 	"github.com/hyperf/hf/web"
 )
 

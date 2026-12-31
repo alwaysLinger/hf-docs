@@ -210,7 +210,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hyperf/hf/data/transaction"
+	"github.com/hyperf/hf/database/transaction"
 	"github.com/hyperf/hf/queue"
 	"github.com/hyperf/hf/queue/outbox"
 )

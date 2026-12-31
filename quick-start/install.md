@@ -205,6 +205,8 @@ hf upgrade --plan --json .
 
 升级前保存可运行的旧 CLI、应用源码、`go.mod`、`go.sum`（如有）、`framework/`（离线工程）和生成清单。目标为当前主线时，先对照[包名迁移表](../api/go/README.md#迁移已更名的包)更新导入和调用。若已有冒号分隔的命令，请在副本里[更新命令名和启动参数](cli.md#多词命令与旧项目升级)。
 
+旧项目若在同一文件中使用 `data.Within` 和 `data.Record`，要分别导入 [`database/transaction`](../api/go/database.md#databasetransaction) 与 [`interop/orderstore`](../api/go/database.md#interoporderstore)。订单示例只随完整模块提供。仅需进程内缓存时，使用 [`cache/lru`](../data/cache.md#进程内-lru-缓存)，最小离线运行时也支持。核对应用自行注册的数据库驱动，避免遗漏过去间接注册的 MySQL 驱动。
+
 在工程副本使用目标 CLI 执行 `hf generate .`、`hf check .` 和 `GOWORK=off go test -mod=readonly ./...`，再运行应用自身的验收命令。
 
 使用固定模块时，额外核对 `go list -m -json github.com/hyperf/hf` 的版本和替换路径，避免仍使用旧的本地运行时。

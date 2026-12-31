@@ -6,7 +6,7 @@
 | --- | --- |
 | PATCH 传入 `false` 时如何与省略字段区分 | [`web.Optional.Get`](http.md#请求绑定和上传) · [请求示例](../../web/request.md#用-patch-区分省略和零值) |
 | 如何分批导出记录，回调出错后会怎样 | [`database.Repository.ChunkByID`](database.md#仓储与查询) · [导出示例](../../data/database.md#按主键分批处理) |
-| 事务返回了错误，是否还能重试扣款 | [`transaction.Outcome` 和 `Scope`](database.md#datatransaction) · [显式事务](../../data/database.md#显式事务) |
+| 事务返回了错误，是否还能重试扣款 | [`transaction.Outcome` 和 `Scope`](database.md#databasetransaction) · [显式事务](../../data/database.md#显式事务) |
 | 如何处理已提交但还没发出的通知 | [`queue/outbox.Store`](queue.md#queueoutbox) · [补发示例](../../services/queue.md#用事务-outbox-补发通知) |
 | RPC 写入超时后如何确认结果 | [客户端与回包](rpc.md#客户端与回包) · [核对业务提交](../../services/governance.md#判断超时后的调用结果) |
 | RPC 重试时能否换一个节点 | [`discovery.Pool`](discovery.md#节点选择与故障处理) · [客户端与回包](rpc.md#客户端与回包) |
@@ -22,20 +22,22 @@
 | 读写 RPC 帧 | [`rpc/wire`](rpc.md#rpcwire) 处理长度帧和多路复用 | 顺序调用和带通道 ID 的多路复用要选择对应的帧格式。 |
 | 生成接口文档 | [`openapi.Generate`](contracts.md#openapi) | 使用显式声明生成 OpenAPI 3.0.3。 |
 | 计数 | [`counter.Local` 与 `counter.NewShared`](cache.md#counter) | 前者为进程内计数，后者借用 Redis 客户端。 |
-| 操作数据库 | [`data/transaction`](database.md#datatransaction) 负责事务，[`poolguard/mysqlsession`](database.md#poolguardmysqlsession) 临时设置 MySQL 会话变量 | 驱动由应用选择。`data.Open` 面向本地订单实验，`poolguard.Probe` 只在隔离环境使用。 |
-| 调度和投递 | 进程内任务用 `task`，跨进程投递看 [`queue`](queue.md#queue)，定时触发用 `schedule` | `async` 仅兼容特定订单协议。[`queue/redisjob`](queue.md#queueredisjob) 用 Redis 保存任务状态，投递票据时需另选驱动。 |
+| 缓存商品标题 | 单进程用 [`cache/lru`](cache.md#cachelru)，多实例共用 [`cache.Store`](cache.md#cache) | 前者只依赖标准库，后者需要 Redis。 |
+| 操作数据库 | [`database/transaction`](database.md#databasetransaction) 负责事务，[`poolguard/mysqlsession`](database.md#poolguardmysqlsession) 临时设置 MySQL 会话变量 | 驱动由应用选择。`poolguard.Probe` 只在隔离环境使用。 |
+| 调度和投递 | 进程内任务用 `task`，跨进程投递看 [`queue`](queue.md#queue)，定时触发用 `schedule` | [`queue/redisjob`](queue.md#queueredisjob) 用 Redis 保存任务状态，投递票据时需另选驱动。 |
+| 与 PHP Hyperf 互通订单 | [`interop/orderstore`](database.md#interoporderstore) 读写订单，[`interop/orderqueue`](queue.md#interoporderqueue) 投递订单快照 | 仅供本地互通实验。两个示例包都需要完整模块。 |
 | 按名称调用扩展函数 | [`macro.Registry`](context.md#macro) 在运行时注册和查找函数 | 每个注册表单独保存扩展，共享时传递同一个指针。 |
 | 为方法增加切面 | `aspect.Bind` 直接返回可调用的方法，`aop.Bind` 是编译期标记 | [核对构建方式](../../core/aop.md)，避免漏掉织入步骤。 |
 
-主线 CLI 的随附运行时默认包含 `codec/json`、`macro`、`view/blade`、`rpc/wire`、`openapi`、`httpserver` 和 `poolguard/mysqlsession`。选择 `--with redis`、`--with cache`、`--with queue`、`--with schedule` 或 `--preset service` 时，运行时还包括 `counter`。其中后三种选项启用队列，并提供 `queue/redisjob`。
+主线 CLI 的随附运行时默认包含 `codec/json`、`macro`、`view/blade`、`rpc/wire`、`openapi`、`httpserver`、`database/transaction`、`poolguard/mysqlsession` 和 `cache/lru`。选择 `--with redis`、`--with cache`、`--with queue`、`--with schedule` 或 `--preset service` 时，运行时还包括 `counter`。其中后三种选项启用队列，并提供 `queue/redisjob`。
 
 同一文件需要运行时和组件配置时，为组件使用明确的导入别名，例如 `dbcomponent "github.com/hyperf/hf/components/database"`。这样 `dbcomponent.Options` 和 `database.Session` 可以共用。其余可按需使用 `queuecomponent`、`rediscomponent`、`sentrycomponent`。若同时使用原生 gRPC 与 HF，保留 `grpc.Server`，把 `github.com/hyperf/hf/grpc` 导入为 `hfgrpc`。组件发现所用的 `//hyperf:component` 空白导入仍需保留。
 
 ## 迁移已更名的包
 
-当前主线已删除以下八个旧包。这项破坏性变更尚未发布。升级后，保留旧导入的代码将无法编译。表中路径都相对于 `github.com/hyperf/hf`。
+当前主线已移除表中的旧入口。这些破坏性变更尚未发布。升级时应同时更新导入和调用，否则代码将无法编译。表中路径都相对于 `github.com/hyperf/hf`。
 
-| 旧路径 | 新路径 | 典型调用或类型 |
+| 旧入口 | 新路径 | 典型调用或类型 |
 | --- | --- | --- |
 | `application` | [`httpserver`](application.md#httpserver) | `httpserver.ServeWithTimeouts` |
 | `swagger` | [`openapi`](contracts.md#openapi) | `openapi.Generate` |
@@ -45,16 +47,26 @@
 | `protocol` | [`rpc/wire`](rpc.md#rpcwire) | `wire.NewMux` |
 | `queue/reliable` | [`queue/redisjob`](queue.md#queueredisjob) | `redisjob.New` |
 | `macroable` | [`macro`](context.md#macro) | `macro.Registry[T, A, R]` |
+| `data/transaction` 和 `data` 中的事务接口 | [`database/transaction`](database.md#databasetransaction) | `transaction.Within`、`*transaction.Scope`、`transaction.Outcome` |
+| `data` 中的订单存储接口 | [`interop/orderstore`](database.md#interoporderstore) | `orderstore.Open`、`orderstore.Record` |
+| `async` | [`interop/orderqueue`](queue.md#interoporderqueue) | `orderqueue.Queue`、`orderqueue.Decode` |
+| `cache.NewLocal`、`*cache.Local` | [`cache/lru`](cache.md#cachelru) | `lru.New(capacity, ttl)`、`*lru.Cache` |
 
 在应用副本中[核对并更新实际依赖](#确认应用实际使用的版本)，同步修改业务代码、组件和测试中的导入与调用。将 `viewengine.Blade(files)` 改为 `blade.New(files)`。同一文件还要使用标准库 `encoding/json` 时，用 `import hfjson "github.com/hyperf/hf/codec/json"` 区分两个包。
 
+原先在同一文件中使用 `data.Within` 和 `data.Record` 时，分别改为 `transaction.Within` 和 `orderstore.Record`。事务的 `State`、`Hook`、四个状态常量及回调参数也统一从 `database/transaction` 引用。订单示例沿用原有的表结构、Redis 键和 `order.changed` v1 消息格式。仅用事务的应用无需导入订单包。原来靠导入 `data` 或 `async` 间接注册 MySQL 驱动的应用，要[显式选择驱动](../../data/database.md#选择事务包与驱动)。
+
+本地缓存与 Redis 缓存可以并用。把进程内缓存的创建和类型改为 `lru.New` 和 `*lru.Cache`，保留 Redis 的 `cache.New` 和 `*cache.Store`。使用 `--require` 时，固定的模块版本必须提供所用的新包。
+
 随包迁移的具名类型会变更身份。例如，`reflect.TypeFor[httpserver.HTTPTimeouts]().PkgPath()` 现在返回 `github.com/hyperf/hf/httpserver`。如果应用按反射得到的包路径查找类型，请更新对应的键。
 
-部分诊断信息的前缀也会变化，例如 `json:`、`macro:` 和 `redisjob:`。业务逻辑应优先用 `errors.Is(err, macro.ErrMissing)` 等方式判断已公开的错误。检查依赖错误文本的测试和日志规则，运行 `hf generate .` 重新生成装配，再用 `hf check .` 和[应用测试](../../quick-start/testing.md)核对依赖和业务行为。
+配置提供器和切面的公开导入仍用 [`provider`](configuration.md#provider) 和 [`aop`](aop.md#aop)。使用编译期绑定的应用，升级后按[构建说明](../../core/aop.md)重新构建。
+
+部分诊断信息的前缀也会变化，例如 `json:`、`macro:`、`lru:` 和 `redisjob:`。业务逻辑应优先用 `errors.Is(err, macro.ErrMissing)` 等方式判断已公开的错误。检查依赖错误文本的测试和日志规则，运行 `hf generate .` 重新生成装配，再用 `hf check .` 和[应用测试](../../quick-start/testing.md)核对依赖和业务行为。
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF da90e82 的公开声明](https://github.com/hyperf/hf/blob/da90e82a6324802d54a97dbca88f1ed7f1a6ab4e/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 6d4794d 的公开声明](https://github.com/hyperf/hf/blob/6d4794d1e31d71ed0ca9b93be002eddef8a8156b/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
@@ -64,7 +76,7 @@ go doc github.com/hyperf/hf/web.Optional
 go doc github.com/hyperf/hf/database.Repository.ChunkByID
 ~~~
 
-在随附运行时的应用里，第一条命令可能显示 `github.com/hyperf/hf v0.0.0 => ./framework`，此时查到的是项目内的副本。`go doc` 会显示导出声明和已有的源码注释。若只看到签名，可在下面的包索引中查看调用条件和返回值的含义。
+在随附运行时的应用里，第一条命令可能显示 `github.com/hyperf/hf v0.0.0 => ./framework`，此时查到的是项目内的副本。即使 `go doc` 输出的注释里出现 `example.org/checkapp/framework/…`，业务代码仍要用 `github.com/hyperf/hf/…` 导入。可以运行 `go list -f '{{.ImportPath}}' github.com/hyperf/hf/cache/lru` 核对实际路径。
 
 ## 如何读声明
 
@@ -88,8 +100,8 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | --- | --- | --- |
 | [`aop`](aop.md#aop) | 绑定目标、传递注解与控制调用 | 切面与代码生成 |
 | [`aspect`](aop.md#aspect) | 组合强类型切面与调用链 | 切面与代码生成 |
-| [`async`](queue.md#async) | 仅处理 order.changed v1 订单队列与租约 | 队列与可靠投递 |
-| [`cache`](cache.md#cache) | 缓存读写、提前刷新与租约 | 缓存与存储 |
+| [`cache`](cache.md#cache) | Redis 缓存读写、提前刷新与租约 | 缓存与存储 |
+| [`cache/lru`](cache.md#cachelru) | 进程内字节缓存、过期与淘汰 | 缓存与存储 |
 | [`carbon`](utilities.md#carbon) | 解析与计算日期时间 | 集合与常用工具 |
 | [`codec/json`](utilities.md#codecjson) | 读写单个 JSON 文档，保留大整数精度 | 集合与常用工具 |
 | [`collection`](utilities.md#collection) | 转换、分组和筛选集合 | 集合与常用工具 |
@@ -101,11 +113,10 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`configcenter`](configuration.md#configcenter) | 订阅配置、保留历史和处理冲突 | 配置与容器 |
 | [`constants`](utilities.md#constants) | 将业务码映射到翻译键 | 集合与常用工具 |
 | [`contextx`](context.md#contextx) | 存取、复制与隔离上下文值 | 上下文、事件与并行任务 |
-| [`dag`](context.md#dag) | 执行有向无环图中的任务 | 上下文、事件与并行任务 |
 | [`counter`](cache.md#counter) | 本地计数和 Redis 共享计数 | 缓存与存储 |
-| [`data`](database.md#data) | 旧版事务入口、类型别名与本地订单示例 | 数据库与事务 |
-| [`data/transaction`](database.md#datatransaction) | 选择驱动、执行事务、处理保存点和提交后回调 | 数据库与事务 |
+| [`dag`](context.md#dag) | 执行有向无环图中的任务 | 上下文、事件与并行任务 |
 | [`database`](database.md#database) | 构造查询、分批处理、路由读写与迁移 | 数据库与事务 |
+| [`database/transaction`](database.md#databasetransaction) | 执行事务、处理保存点和提交后回调 | 数据库与事务 |
 | [`di`](configuration.md#di) | 绑定服务、延迟解析和作用域清理 | 配置与容器 |
 | [`discovery`](discovery.md#discovery) | 服务注册、节点解析与快照更新 | 服务发现与治理 |
 | [`elasticsearch`](orm.md#elasticsearch) | 调用搜索接口并检查批量写入结果 | ORM 与索引 |
@@ -120,6 +131,8 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`hftest/fake`](testing.md#hftestfake) | 核对 HTTP 请求、队列投递与事件 | 应用测试 |
 | [`httpclient`](contracts.md#httpclient) | 创建复用连接的 HTTP/2 客户端 | 资源、模板与接口描述 |
 | [`httpserver`](application.md#httpserver) | 托管 HTTP 监听器与优雅退出 | 应用与生命周期 |
+| [`interop/orderqueue`](queue.md#interoporderqueue) | 在订单互通示例中投递和消费 `order.changed` v1 | 队列与可靠投递 |
+| [`interop/orderstore`](database.md#interoporderstore) | 在订单互通示例中读写订单和缓存 | 数据库与事务 |
 | [`invocation`](context.md#invocation) | 管理调用范围和并行子任务 | 上下文、事件与并行任务 |
 | [`kernel`](application.md#kernel) | 装配应用、解析命令和管理生命周期 | 应用与生命周期 |
 | [`logger`](telemetry.md#logger) | 配置具名日志通道和字段脱敏 | 日志、指标与追踪 |

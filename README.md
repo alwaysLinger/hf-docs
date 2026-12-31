@@ -64,7 +64,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 ## Go API 参考手册
 
-先[选择应用入口](api/go/README.md#选择应用入口)，再[按包名查找公开 API](api/go/README.md#按包名查找)，或从下表直接进入对应的参考页。升级到当前主线前，先核对[八个已更名的包](api/go/README.md#迁移已更名的包)。各页列出声明、使用条件和失败时的处理方式。
+先[选择应用入口](api/go/README.md#选择应用入口)，再[按包名查找公开 API](api/go/README.md#按包名查找)，或从下表直接进入对应的参考页。升级到当前主线前，先核对[包名和调用方式的变化](api/go/README.md#迁移已更名的包)。各页列出声明、使用条件和失败时的处理方式。
 
 | 参考页 | 可以查到什么 |
 | --- | --- |
@@ -74,9 +74,9 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | [切面与代码生成](api/go/aop.md) | 选择显式调用链、编译期绑定或生成包装方法。 |
 | [HTTP 服务与校验](api/go/http.md) | 组装路由、处理请求和验证输入。 |
 | [资源、模板与接口描述](api/go/contracts.md) | 控制输出字段、渲染页面、用 [`view/blade`](api/go/contracts.md#viewblade) 转换 Blade 模板、描述和调用 HTTP 接口。 |
-| [数据库与事务](api/go/database.md) | 配置连接池、按主键查询、控制写入条件与事务结果。 |
+| [数据库与事务](api/go/database.md) | 配置连接池、按主键查询、控制写入条件，用 [`database/transaction`](api/go/database.md#databasetransaction) 处理事务结果。 |
 | [ORM 与索引](api/go/orm.md) | 加载关联、跟踪写入结果和同步索引。 |
-| [缓存与存储](api/go/cache.md) | 选择 Redis 客户端、维护缓存一致性和管理存储资源。 |
+| [缓存与存储](api/go/cache.md) | 用 [`cache/lru`](api/go/cache.md#cachelru) 在进程内缓存数据，或通过 Redis 共享缓存和租约。 |
 | [队列与可靠投递](api/go/queue.md) | 识别投递结果、用 [`queue/redisjob`](api/go/queue.md#queueredisjob) 管理任务状态和重放，核对事务回执。 |
 | [消息代理](api/go/brokers.md) | 根据确认、重试和接管语义选择消息驱动。 |
 | [RPC 与传输协议](api/go/rpc.md) | 实现跨服务调用、用 [`rpc/wire`](api/go/rpc.md#rpcwire) 读写帧和管理多路复用连接。 |

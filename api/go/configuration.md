@@ -17,6 +17,8 @@
 | `LoadProfileWithComponents` | 在通用配置和环境文件之间插入可选的 `components/<挂载路径>.json`。用 `CheckMounts` 排查重复、父子路径重叠和保留路径。 |
 | `Decode[T]` | 按路径生成结构体快照。每个字段都要导出、单独声明、带唯一的 `config` 标签，并有对应输入。缺少字段、存在未知键、类型或范围不符都会失败。成功解码后调用可选的 `Validate() error`。 |
 
+`CheckMounts` 检查一组配置文件挂载路径。每条路径最多 180 字节、32 段，各段以小写英文字母开头，其余可用小写字母、数字和分隔单词的单个下划线。顶层不得使用 `hf_deployment`、`dependencies`、`http` 或 `shutdown`。同一条路径只能出现一次，`shop` 与 `shop.cache` 也不能一起挂载。
+
 `Decode` 失败时不返回半成品。用 `errors.Is(err, config.ErrInvalidOptions)` 判断配置错误，`errors.As` 取出 `*config.OptionsError` 查看 `Path` 和 `Reason`。`Error` 和 `GoString` 隐藏校验错误原文，`Is` 仍可匹配自定义校验错误。`Set` 不会更新已经注入的快照，变更后需重新解码。详见[环境覆盖与校验](../../core/config.md#按环境覆盖配置)。
 
 `LoadRuntime` 优先读取 `HF_HTTP_ADDR`、`HF_HTTP_MAX_JSON_BYTES` 和 `HF_SHUTDOWN_GRACE`，再读取仓库值，最后分别回退到 `127.0.0.1:19503`、1 MiB 和 3 秒。传入 `nil` 查询函数可忽略环境变量。`ValidateHTTPAddr` 检查主机和数字端口的格式，不发起 DNS 查询。
@@ -156,6 +158,8 @@ type ZooKeeper struct
 合并组件默认值时，`Merge` 递归合并映射，顺序追加列表，把同名标量收集成列表。例如两个提供器分别给 `port` 填入 80 和 81，结果是含两个值的列表。输入映射和切片不会被改写，数值索引应使用 `[]any`。`LoadProviders` 按顺序调用非空提供器再合并，重复登记会重复调用，panic 会向上传播。
 
 [应用配置装配](../../core/config.md#选择配置提供器)用 `Assemble` 合并命名的 `Source`，或用 `AssembleContext` 加载支持取消的 `Component`。两者都拒绝顶层的 `dependencies`、`listeners`、`commands`、`aspects`、`annotations` 和 `publish`。`AssembleContext` 先检查名称唯一、加载函数和挂载路径，再按参数顺序加载。`Path` 留空表示根层，非空时用 `ValidMount` 核对点分路径，例如 `shop.cache`。加载失败不返回部分配置，错误文本隐藏提供器的原始消息，仍可用 `errors.Is` 或 `errors.As` 检查原因。
+
+`ValidMount` 只接受非空路径，最多 32 段，分段语法与 [`config.CheckMounts`](#config) 相同。它单独检查一个提供器的挂载位置，拒绝上面六个可执行配置键作为首段。例如 `provider.ValidMount("http.api")` 返回 `true`，而 `config.CheckMounts("http.api")` 因 `http` 是配置文件保留路径而返回错误。
 
 单独调用 `Merge` 时，根层 `dependencies` 有专门的选择规则。普通字符串定义由后者覆盖，`NewPriorityDefinition` 创建的候选优先于普通字符串。`PriorityDefinition.Merge` 保留每个候选的最高优先级和首次登记顺序。`GetDefinition` 选最高分，同分选首次登记较晚的候选。`GetDependencies` 返回独立的优先级表。
 
