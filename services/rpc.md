@@ -559,18 +559,23 @@ func call(ctx context.Context, addr string) error {
 
 ### 在本机验证双向互通
 
-在 Linux x86-64 的 HF 框架源码根目录运行以下命令。需安装 Go、支持竞态检测的 C 工具链、Python 3、curl、tar、xz 和 unzip，并允许下载固定版本的依赖。使用新建的临时目录，安装脚本会在其中创建独立的 PHP 运行环境。
+在 Linux x86-64 的 HF 框架源码根目录操作。需安装 Go、支持竞态检测的 C 工具链、Make、Python 3、curl、sha256sum、tar、xz 和 unzip，并允许下载固定版本的依赖。首次安装时，`HYPERF_PHP_HOME` 必须是尚不存在的绝对路径。以下命令会在临时目录内创建独立的 PHP 运行环境。
 
 ~~~bash
-work=$(mktemp -d)
+work=$(mktemp -d /tmp/hf-interop.XXXXXXXX)
 export HYPERF_PHP_HOME="$work/php"
-bash archive/m2/verify/php-runtime/setup.sh
+bash php/runtime/setup.sh
+~~~
+
+确认安装脚本输出 PHP、Swoole 和 SQLite 的版本后，在同一终端执行互通检查。复测时保留 `HYPERF_PHP_HOME` 指向已安装的环境，只需运行以下命令。
+
+~~~bash
 make multiplex-interop
 ~~~
 
 检查使用本机回环地址和临时端口，无需业务数据库。确认 `TestHyperfMultiplexClient`（PHP 调 Go）与 `TestHyperfMultiplexServer`（Go 调 PHP）都通过。两个方向都要在慢请求尚未返回时收到心跳和快请求的响应，再核对各自的通道、请求标识和上下文。
 
-PHP 调 Go 的测试还会在同一条连接上验证摘流。客户端设置 `retry_count=0`，先收到新调用的 `-32002` 和心跳响应，再收到原有慢调用的结果。Go 回显处理器共执行 4 次，摘流后的调用没有进入处理器。仅建立 TCP 连接或收到 `pong` 不能证明路由和业务响应正确。复测可复用同一运行环境，结束后可清理本次创建的临时目录。
+PHP 调 Go 的测试还会在同一条连接上验证摘流。客户端设置 `retry_count=0`，先收到新调用的 `-32002` 和心跳响应，再收到原有慢调用的结果。Go 回显处理器共执行 4 次，摘流后的调用没有进入处理器。仅建立 TCP 连接或收到 `pong` 不能证明路由和业务响应正确。全部检查结束后可清理本次创建的临时目录。
 
 ## TCP 与 gRPC
 
