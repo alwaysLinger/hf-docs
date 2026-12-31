@@ -108,7 +108,7 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 
 | 包 | 主要用途 | 参考页 |
 | --- | --- | --- |
-| [`aop`](aop.md#aop) | 绑定目标、传递注解与控制调用 | 切面与代码生成 |
+| [`aop`](aop.md#aop) | 绑定目标、传递注解与[限定 Point 的使用范围](../../core/aop.md#132-完整限制清单) | 切面与代码生成 |
 | [`aop/aoptest`](aop.md#aopaoptest) | 脱离织入独立单测切面 | 切面与代码生成 |
 | [`aop/runtime`](aop.md#aopruntime) | 编译期织入生成的运行时帧与槽位 | 切面与代码生成 |
 | [`aspect`](aop.md#aspect) | 组合强类型切面与调用链 | 切面与代码生成 |

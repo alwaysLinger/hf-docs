@@ -15,7 +15,7 @@
 - 唯一切面契约：`Aspect` 接口只含 `Process(ctx context.Context, p Point) error`，普通函数用 `Func` 适配。结构体内嵌入 `RequireContext` 或 `RequireError` 可在类型级声明签名约束，也可在 `Weave` / `OnAnnotation` 中使用 `WithRequireContext()` / `WithRequireError()`。
 - 选择器与优先级：`Weave` 接受函数、方法表达式（如 `(*Reader).Read`）、精确泛型实例（如 `Load[int]`、`(*Store[int]).At[string]`）或 `Match(...).Exclude(...)`。`WithPriority` 接受编译期 `int` 常量（默认 `0`，数值大者在外层；同优先级按声明与文件序稳定排序）。
 - 结构体注解与监听：`WithAnnotation` 接受具名非切面结构体值或动态提供者（`func() A`、`func(Meta) A`），目标声明上方也可用 `//hyperf:annotation` 附着常量字段注解。`OnAnnotation[A]` 将注解与切面解耦，支持跨包监听。
-- `Point` 访问器：切面体内直接用法、局部别名、立即闭包、同包静态辅助函数和 Aspect 自身方法留在**零分配快路径**并接受编译期强校验；同步跨包函数、接口、回调、非常量参数名/下标自动仅对该层降档为全量槽位（动态注解按需惰性求值）。捕获 `Point` 的回调必须能证明同步执行。禁止 `go` 异步使用、`defer` 写入或委托，以及切面返回后复用。
+- `Point` 访问器：切面体内直接用法、局部别名、立即闭包、未织入的同包静态辅助函数和 Aspect 自身未织入的方法留在**零分配快路径**并接受编译期强校验；同步跨包函数、接口、回调、非常量参数名/下标自动仅对该层降档为全量槽位（动态注解按需惰性求值）。捕获 `Point` 的回调必须能证明同步执行。请[核对辅助函数的织入范围](../../core/aop.md#132-完整限制清单)，尤其是泛型实例、跨包延迟调用和缓存加载函数。禁止 `go` 异步使用、`defer` 写入或委托，以及切面返回后复用。
 
 | 目的 | 操作与语义 |
 | --- | --- |
