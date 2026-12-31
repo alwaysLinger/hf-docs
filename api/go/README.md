@@ -29,7 +29,7 @@
 | 调度和投递 | 进程内任务用 `task`，跨进程投递看 [`queue`](queue.md#queue)，定时触发用 `schedule` | [`queue/redisjob`](queue.md#queueredisjob) 用 Redis 保存任务状态，投递票据时需另选驱动。 |
 | 与 PHP Hyperf 互通订单 | [`interop/orderstore`](database.md#interoporderstore) 读写订单，[`interop/orderqueue`](queue.md#interoporderqueue) 投递订单快照 | 仅供本地互通实验。两个示例包都需要完整模块。 |
 | 按名称调用扩展函数 | [`macro.Registry`](context.md#macro) 在运行时注册和查找函数 | 每个注册表单独保存扩展，共享时传递同一个指针。 |
-| 为方法增加切面 | `aspect.Bind` 直接返回可调用的方法，`aop.Bind` 是编译期标记 | [核对构建方式](../../core/aop.md)，避免漏掉织入步骤。 |
+| 为方法增加切面 | `aspect.Bind` 直接返回可调用的方法，`aop.Weave` 是编译期标记 | [核对构建方式](../../core/aop.md)，避免漏掉织入步骤。 |
 
 主线 CLI 的随附运行时默认包含 `codec/json`、`macro`、`view/blade`、`rpc/wire`、`openapi`、`httpserver`、`database/transaction`、`poolguard/mysqlsession`、`cache/lru`、`config/provider`、`elasticsearch` 和 `elasticsearch/projection`。选择 `--with redis`、`--with cache`、`--with queue`、`--with schedule` 或 `--preset service` 时，运行时还包括 `counter`。其中后三种选项启用队列，并提供 `queue/redisjob`。
 

@@ -140,9 +140,11 @@ hf build .
 | `aop.Tag(v)` | `aop.WithAnnotation(v)`（未注册 `OnAnnotation` 即为纯元数据） |
 | `v, ok := aop.Arg[T](p, "k")` / `r, ok := aop.Receiver[T](p)` | `v := aop.Arg[T](p, "k")` / `r := aop.Receiver[T](p)`（不再返回 `ok`） |
 | `aop.SetArg(p, "k", v)` 返回 `error` | `aop.SetArg(p, "k", v)` 无返回值 |
-| `aop.Value[T](p)` / `aop.SetValue(p, v)` | `aop.Result[T](p)` / `aop.SetResult(p, v)`（省略下标默认第 0 项） |
-| `aop.Return(p, v, err)` | `aop.SetResult(p, v); return err` |
-| **`aop.SetResult(p, index, value)`（高危！）** | **`aop.SetResult(p, value, index...)`（值在前、下标在后！）** |
+| `aop.Value[T](p)` / `aop.SetValue(p, v)` | 用 `v, ok := aop.Result[T](p)` 读取首项。`aop.SetValue(p, v)` 仍写首项，已无返回值 |
+| `aop.Return(p, v, err)` | 先调用 `aop.SetValue(p, v)`，再 `return err` |
+| `aop.SetResult(p, index, value)` | 保持下标在前、值在后，已无返回值 |
 | `hf aop gen --kind around` | `hf aop gen --style struct` 或 `--style func` |
 
-> **升级特别警示**：旧版 `aop.SetResult(p, 1, 0)`（写第 1 项为 `0`）在新版中与 `aop.SetResult(p, value, index)` **参数顺序相反**。当目标有两个 `int` 业务返回值时，未翻转顺序的旧调用仍能通过 Go 编译，但会把第 0 项写成 `1`。升级时请全局检索 `aop.SetResult(` 逐处核对。
+例如，目标返回两个整数和一个 `error`，`aop.SetResult(p, 1, 0)` 仍把第二个整数写为 0。迁移时移除对写入函数返回值的处理，业务错误由 `Process` 返回。
+
+旧指令即使在 `//hyperf:` 后带空格或制表符也会报迁移错误。替换后用 `hf aop check --strict` 核对绑定，再用 `hf test` 验证切面实际执行。

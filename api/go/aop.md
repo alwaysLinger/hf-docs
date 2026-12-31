@@ -15,14 +15,14 @@
 - 唯一切面契约：`Aspect` 接口只含 `Process(ctx context.Context, p Point) error`，普通函数用 `Func` 适配。结构体内嵌入 `RequireContext` 或 `RequireError` 可在类型级声明签名约束，也可在 `Weave` / `OnAnnotation` 中使用 `WithRequireContext()` / `WithRequireError()`。
 - 选择器与优先级：`Weave` 接受函数、方法表达式（如 `(*Reader).Read`）、精确泛型实例（如 `Load[int]`、`(*Store[int]).At[string]`）或 `Match(...).Exclude(...)`。`WithPriority` 接受编译期 `int` 常量（默认 `0`，数值大者在外层；同优先级按声明与文件序稳定排序）。
 - 结构体注解与监听：`WithAnnotation` 接受具名非切面结构体值或动态提供者（`func() A`、`func(Meta) A`），目标声明上方也可用 `//hyperf:annotation` 附着常量字段注解。`OnAnnotation[A]` 将注解与切面解耦，支持跨包监听。
-- `Point` 访问器：切面体内直接用法、局部别名、立即闭包、同包静态辅助函数和 Aspect 自身方法留在**零分配快路径**并接受编译期强校验；同步跨包函数、接口、回调、非常量参数名/下标自动仅对该层降档为全量槽位（动态注解按需惰性求值）。禁止 `go` 异步使用、`defer` 写/委托及切面返回后复用。
+- `Point` 访问器：切面体内直接用法、局部别名、立即闭包、同包静态辅助函数和 Aspect 自身方法留在**零分配快路径**并接受编译期强校验；同步跨包函数、接口、回调、非常量参数名/下标自动仅对该层降档为全量槽位（动态注解按需惰性求值）。捕获 `Point` 的回调必须能证明同步执行。禁止 `go` 异步使用、`defer` 写入或委托，以及切面返回后复用。
 
 | 目的 | 操作与语义 |
 | --- | --- |
 | 元信息与接收者 | `p.Meta()` 返回目标包、接收者、方法名与 `HasContext`/`HasError`；`Receiver[T](p)` 取精确接收者或它实现的接口 |
 | 读写参数 | `Arg[T](p, name)` 读取具名参数（变参为切片 `[]T`）；`SetArg(p, name, value)` 修改本层参数，对后续各轮 `Proceed` 生效 |
 | 委托与上下文 | `p.Proceed()` 用本层默认参数与上下文执行下一层，可在同步循环中串行重试；`p.ProceedContext(ctx)` 仅覆盖本轮上下文（`nil` 时当轮用 `context.Background()`） |
-| 读写业务结果 | `Result[T](p, index...)` 默认读第 0 项，返回 `(value, written)` 区分未写与显式零值；`SetResult(p, value, index...)` 写值在前、可选下标在后，末尾 `error` 不占下标 |
+| 读写业务结果 | `Result[T](p, index...)` 默认读第 0 项，返回 `(value, written)` 区分未写与显式零值；`SetValue(p, value)` 写第 0 项，`SetResult(p, index, value)` 写指定项。两个写入函数均无返回值，末尾 `error` 不占下标 |
 | 读取注解 | `Annotation[A](p)` 返回 `(value, present)`，未绑定时返回 `(zero, false)` |
 
 完整设计与实战示例见[编译期 AOP 手册（`aop`）](../../core/aop.md)。
@@ -67,7 +67,8 @@ func Arg[T any](p Point, name string) T
 func Receiver[T any](p Point) T
 func Result[T any](p Point, index ...int) (T, bool)
 func SetArg[T any](p Point, name string, value T)
-func SetResult[T any](p Point, value T, index ...int)
+func SetResult[T any](p Point, index int, value T)
+func SetValue[T any](p Point, value T)
 ~~~
 
 ## aop/aoptest
@@ -75,6 +76,8 @@ func SetResult[T any](p Point, value T, index ...int)
 `github.com/hyperf/hf/aop/aoptest` · [源码](https://github.com/hyperf/hf/tree/main/aop/aoptest)
 
 用于在不经过编译期织入的普通 `go test` 中独立单测切面逻辑。`Run` 构造真实运行时帧执行 `aspect.Process(ctx, p)`，并在返回后自动关闭帧，适合快速覆盖分支、重试、短路和错误传播。但单测不会执行编译期静态检查（如 `defer aop.SetResult` 或参数签名不匹配），真实织入行为仍需通过 `hf test` 验证。
+
+`WithArg("ctx", &arg)` 绑定的参数与传给 `Run` 的上下文相互独立。模拟时，`ProceedContext(c)` 只对本次调用生效，下一次 `Proceed()` 仍传入 `Run` 的上下文。若切面用 `SetArg` 改写了目标的上下文首参，请用真实织入测试确认下游收到的值。
 
 ~~~text
 func Run(ctx context.Context, aspect aop.Aspect, opts ...Option) error
