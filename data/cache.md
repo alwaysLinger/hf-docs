@@ -144,7 +144,7 @@ func ProductTitle(ctx context.Context, _ []string, db *sql.DB, store *cache.Stor
 
 ## 用切面缓存只读标题
 
-在[组件示例](../quick-start/testing.md#运行组件示例)中，对照 [`ExplicitTitle` 和 `Title`](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/modules/cacheonly/title.go)。前者直接调用 `Store.Remember`。后者用 `aop.Annotate[Lifetime]` 传入一分钟的有效期，只给 `Title` 绑定 `remember`，用 `aop.Require` 防止漏掉织入。两种写法都把租户和 SKU 计入键，更新提交后调用 `Catalog.Invalidate` 删除旧值。
+在[组件示例](../quick-start/testing.md#运行组件示例)中，对照 [`ExplicitTitle` 和 `Title`](https://github.com/hyperf/hf/blob/main/.github/checks/application/testdata/explicit/modules/cacheonly/title.go)。前者直接调用 `Store.Remember`。后者用 `aop.OnAnnotation[Lifetime]` 监听有效期注解、通过 `aop.Weave` 和 `aop.WithAnnotation(Lifetime{TTL: time.Minute})` 只给 `Title` 绑定 `remember`，并用 `aop.Require` 防止漏掉织入。两种写法都把租户和 SKU 计入键，更新提交后调用 `Catalog.Invalidate` 删除旧值。
 
 准备独占 Redis 后，在 `demo` 中运行 `HF_EXAMPLES_REDIS=1 hf go test -race -count=1 -v ./modules/cacheonly`。`TestCachedTitle` 分别核对两条路径。同一键的 8 个并发请求都未命中时，加载函数只执行一次。空标题可以命中，加载失败或取消后返回的结果不会填入缓存。这个切面只处理返回 `([]byte, error)` 的公开标题查询，请勿用于个人数据或有写入副作用的方法。
 

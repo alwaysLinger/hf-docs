@@ -21,7 +21,7 @@ hf make listener note
 | --- | --- |
 | [`middleware_note`](../web/middleware.md) | `Wrap` 包住处理函数。下游正常返回后才添加响应头 `X-Content-Type-Options: nosniff`，其他路由不受影响 |
 | [`request_note`](../core/validation.md) | `Bind` 接收最多 16 KiB 的 JSON 请求体。`text` 必须含有非空白字符，长度为 1 至 128 个 Unicode 码点。缺少授权函数时拒绝访问 |
-| [`aspect_note`](../core/aop.md) | 调用生成的 `Service.Process` 时，`Normalize` 先去掉两端空白，再执行业务方法。切面只作用于显式声明的目标 |
+| [`aspect_note`](../core/aspect.md) | 调用生成的 `Service.Process` 时，`Normalize` 先去掉两端空白，再执行业务方法。切面只作用于显式声明的目标 |
 | [`listener_note`](../core/events.md) | 装配时注册优先级为 10 的 `Handle`。每次发布一个新的 `*Event`，成功后从 `Characters` 读取码点数 |
 
 `hf make` 会更新装配和所需的方法包装。手动修改声明后，运行 `hf generate .` 更新 `wired/` 和 `zz_hyperf_weave.gen.go`，不要手改这些生成文件。
@@ -89,17 +89,17 @@ curl -i -H 'Content-Type: application/json' -d '{"text":"  "}' http://127.0.0.1:
 
 ## 为已有函数生成切面
 
-上例用 `hf make aspect` 创建了一个 weave 示例模块。如果要给已有的函数或方法添加编译期切面，可以用 `hf aop gen` 在目标包内创建切面和显式的 `Bind` 绑定。
+上例用 `hf make aspect` 创建了一个 weave 示例模块。如果要给已有的函数或方法添加编译期切面，可以用 `hf aop gen` 在目标包内创建切面骨架和显式的 `aop.Weave` 绑定。
 
 下面是独立示例。请切换到含有[迁移后的 Reader](../core/aop-migration.md) 的项目。先预览，再生成并运行测试。
 
 ~~~sh
-hf aop gen --dry-run --kind around --name Audit ./modules/catalog Reader.ReadOne
-hf aop gen --kind around --name Audit ./modules/catalog Reader.ReadOne
-hf go test ./modules/catalog
+hf aop gen --dry-run --style struct --name Audit ./modules/catalog Reader.ReadOne
+hf aop gen --style struct --name Audit ./modules/catalog Reader.ReadOne
+hf test ./modules/catalog
 ~~~
 
-编辑 `modules/catalog/aop_Audit_hook.go` 添加业务逻辑。上例使用 `around` 模板，通过强类型的 `next` 调用下游。只需要读取连接点时，用默认的 `point` 模板。只做前置处理可用 `before`。需要提前返回错误可用 `guard`，前提是目标的最后一个返回值为 `error`。重复生成同名符号会报错。
+编辑 `modules/catalog/aop_Audit_hook.go` 添加业务逻辑。默认 `--style struct` 生成实现 `aop.Aspect` 接口的结构体切面；不需要状态字段时可选 `--style func` 生成配合 `aop.Func` 使用的函数切面。两者均使用统一的 `Process(ctx context.Context, p aop.Point) error` 签名。重复生成同名符号会报错。
 
 ## 生成 PATCH 请求
 
