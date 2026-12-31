@@ -2,7 +2,7 @@
 
 [开发手册](../README.md) · [Go API 参考](../api/go/aop.md#aop) · [迁移指南](aop-migration.md) · [代码生成式切面（`aspect`）](aspect.md)
 
-HF 的编译期 AOP（`github.com/hyperf/hf/aop`）通过 Go `-toolexec` 与临时 overlay 在编译阶段为任意函数、方法、泛型实例或第三方依赖织入切面，不改写原始源码、不依赖容器或接口代理，默认热路径保持 **0 B/op、0 allocs/op**。
+HF 的编译期 AOP（`github.com/hyperf/hf/aop`）通过 Go `-toolexec` 与临时 overlay 在编译阶段为任意函数、方法、泛型实例或第三方依赖织入切面，不改写原始源码、不依赖容器或接口代理，基准中覆盖的常用静态调用路径可达到 **0 B/op、0 allocs/op**。
 
 > 如需在纯原生 `go build` 环境下为私有实现生成公开包装方法，请改看[代码生成式切面（`aspect` / `weave`）](aspect.md)。
 
@@ -683,6 +683,8 @@ var _ = aop.Require(aop.Weave(Fetch, aop.WithAspect(&AuditAspect{})))
 4. 传给**变参辅助函数**：`visitAll(p)`（形如 `func(ps ...aop.Point)`）；
 5. 传入**非常量参数名或非常量下标**：`aop.Arg[string](p, field)`、`aop.Result[string](p, idx)`。
 
+`cb(p)` 仍使用动态槽位。对于初始化后未改写、未取址的局部函数变量，HF 可以跟踪直接赋给它的同包函数或函数字面量，检查是否在 `defer` 中写入或继续委托。经由接口、可变函数变量等无法确定目标的调用，调用者仍须保证同步执行、用完即弃。避免在这些回调里延迟修改参数或结果。
+
 直接调用 `cb(p)` 与把捕获 `p` 的闭包交给别的函数有区别。闭包可立即调用，也可交给能确认直接同步调用它的同包函数，或作为 `(*cache.Store).Remember` 的加载函数。`context.AfterFunc` 和无法确认同步执行的回调会被拒绝。若只需异步记录日志，先在切面内取出所需字段，再把这些值传给回调。
 
 先定义一个跨包工具包 `exthelper`。
@@ -865,7 +867,7 @@ var _ = aop.Require(aop.Weave(
 | 应用根目录 `.hf/aop/<import-path>/bind.go` | 无侵入织入本模块包或第三方依赖（含 `hf go run main.go` 显式文件模式）；原生 `go build` 忽略 `.hf/aop`，外部 `Require` 仅在走 HF 工具链或 `hf aop check` 时生效 |
 | 外部组件源码自行声明的 `aop.Require` / 可选绑定 | 应用不会自动织入独立组件模块内部的绑定；组件内 `Require` 在生成/检查/构建时报错，可选绑定报 `dependency_binding` 警告（`--strict` 拒绝） |
 
-用 `hf go run main.go` 指定文件时，HF 按这些源文件所在目录最近的 `go.mod` 判断归属。例如，从应用根目录运行 `hf go run -trimpath ./standalone/main.go`，如果 `standalone` 有自己的 `go.mod`，就只应用父模块为该包声明的外部绑定。进入 `standalone` 后再运行 `hf go run main.go`，它自己的源码规则才生效。两种构建可以共用 Go 缓存，`TMPDIR` 的位置不影响判断。
+用 `hf go run main.go` 指定文件时，HF 按这些源文件所在目录最近的 `go.mod` 判断归属。例如，从应用根目录运行 `hf go run -trimpath ./standalone/main.go`，如果 `standalone` 有自己的 `go.mod`，就只应用父模块为该包声明的外部绑定。进入 `standalone` 后再运行 `hf go run main.go`，它自己的源码规则才生效。两种构建可以共用 Go 缓存。开启覆盖率或 cgo 后，HF 在生成临时文件前按 `go list` 的原始包目录区分应用和依赖。即使 `TMPDIR` 位于父模块内，同路径前缀的独立子模块也只使用应用为它声明的外部规则。
 
 应用为独立组件的 `Other` 声明外部切面时，同包 `Own` 的可选绑定仍不生效。组件注册的 `OnAnnotation` 监听器仍可供应用使用。若业务依赖 `Own` 的增强逻辑，须在应用的 `.hf/aop/<组件包路径>/bind.go` 中明确声明该绑定，或由组件直接调用切面逻辑。
 
@@ -873,77 +875,84 @@ var _ = aop.Require(aop.Weave(
 
 ### 10.3 直接切入第三方依赖完整示例（`go-redis/v9`）
 
-不需要 fork 第三方库、不需要修改 `go.mod` / `go.sum`，也**不需要改任何业务调用代码**。只需在应用根目录按目标包的完整导入路径创建 `.hf/aop/<import-path>/bind.go`：
+这个例子让已有的 `rdb.Get(ctx, "alias")` 改读 Redis 中的 `key`，同时记录实际执行的命令。以下代码使用模块 `example.org/aopclients`、HF 和 `github.com/redis/go-redis/v9` v9.17.3。换成自己的模块路径时，也要改绑定文件中 `probe` 的导入路径。
 
-~~~text
-my-app/
-├── go.mod                                       # 正常依赖 github.com/redis/go-redis/v9，无需任何特殊改动
-├── main.go                                      # 正常调用 rdb.Get(ctx, "alias")，一行不改
-├── probe/
-│   └── probe.go                                 # 应用自己的探针或跨包切面包
-└── .hf/
-    └── aop/
-        └── github.com/
-            └── redis/
-                └── go-redis/
-                    └── v9/
-                        └── bind.go              # package 声明与目标第三方包一致（package redis）
-~~~
+**先找到方法的声明。** 这个版本的 `Client` 嵌入了 `cmdable`。`(*Client).Get` 是提升方法，直接绑定会报 `promoted method Get: select its declaring receiver`。应在 `package redis` 中绑定 `cmdable.Get`。这会同时影响通过 `Client`、`Pipeline` 等类型调用该方法的代码。升级依赖后请重新核对声明接收者。
 
-在 `.hf/aop/github.com/redis/go-redis/v9/bind.go` 中直接切入 `(*Client).Get`（同样可以复用上面 `sharedaudit` 这种应用自己的跨包切面）：
+先创建 `probe/probe.go`。探针只导入切面 API，避免与 Redis 包循环依赖。这里使用包变量做串行测试，生产环境的并发调用应改用按请求隔离的记录方式。
 
 ~~~go
+// Package probe is imported by the client bindings and cannot import the clients.
+package probe
+
+import (
+	"context"
+
+	"github.com/hyperf/hf/aop"
+)
+
+// The tests call the selected methods synchronously and run in sequence.
+var (
+	Calls        []string
+	LastGetValue string
+)
+
+func Trace(_ context.Context, p aop.Point) error {
+	Calls = append(Calls, p.Meta().Method)
+	return p.Proceed()
+}
+~~~
+
+再创建 `.hf/aop/github.com/redis/go-redis/v9/bind.go`。第一条规则记录调用顺序，第二条只改写 Get 的参数并读取命令结果。
+
+~~~go
+//go:build go1.26
+
 package redis
 
 import (
 	"context"
 
-	"example.org/app/probe"
+	"example.org/aopclients/probe"
 	"github.com/hyperf/hf/aop"
 )
 
 func rewriteGet(_ context.Context, p aop.Point) error {
-	// 1. 读并改写第三方方法入参 key
 	if aop.Arg[string](p, "key") == "alias" {
-		aop.SetArg(p, "key", "real-key")
+		aop.SetArg(p, "key", "key")
 	}
-	err := p.Proceed()
-	// 2. 读取第三方方法返回值 *StringCmd
+	if err := p.Proceed(); err != nil {
+		return err
+	}
 	if cmd, ok := aop.Result[*StringCmd](p); ok && cmd != nil {
-		if val, cmdErr := cmd.Result(); cmdErr == nil {
-			probe.LastGetValue = val
-		}
+		probe.LastGetValue = cmd.Val()
 	}
-	return err
+	return nil
 }
 
-// 直接绑定第三方类型 (*Client) 的 Get 方法，也支持 Match("Client.Get*", "Client.Set*") 或 WithAnnotation
 var _ = aop.Require(aop.Weave(
-	(*Client).Get,
+	aop.Match("cmdable.MGet", "cmdable.Get", "Client.Pipelined"),
+	aop.WithAspect(aop.Func(probe.Trace)),
+))
+
+var _ = aop.Require(aop.Weave(
+	cmdable.Get,
 	aop.WithAspect(aop.Func(rewriteGet)),
 ))
 ~~~
 
-业务侧 `main.go` 照常写，完全无感知：
-
-~~~go
-val, err := rdb.Get(ctx, "alias").Result() // 实际查询的是 "real-key"，且 probe.LastGetValue 已记录结果
-~~~
-
-验证与运行命令：
+用测试数据验证。先将 `key` 写为 `value`，保证 `alias` 不存在，再调用 `rdb.Get(ctx, "alias").Result()`。原生构建应得到 `redis.Nil`，织入后应读到 `value`，此时 `probe.LastGetValue` 也应为 `value`。流水线执行时 `Get` 先把命令入队，等 `Exec` 或 `Pipelined` 返回后再检查命令结果。
 
 ~~~sh
-hf aop explain github.com/redis/go-redis/v9 Client.Get
+go mod verify
+hf aop explain github.com/redis/go-redis/v9 cmdable.Get
+hf aop check --strict ./...
 hf test -race -count=1 ./...
-hf build .
-go mod verify   # 构建前后均保持通过，不污染 GOMODCACHE
+hf go build .
+go mod verify
 ~~~
 
-验证与特性：
-- 无论是包模式（`hf test ./...`、`hf go run .`、`hf build .`）还是显式文件模式（`hf go run main.go`、`hf test main.go main_test.go`），激活的 `.hf/aop/` 绑定均一致生效；
-- 同样支持在 `.hf/aop/` 文件中使用 `aop.Match(...).Exclude(...)`、`aop.WithAnnotation(...)`（配合跨包 `aop.OnAnnotation`）、跨包切面（如 `sharedaudit.Audit{}`）以及 `aop.Require(w1, w2, ...)`；
-- 可在 `.hf/aop/` 文件顶部加 `//go:build` 条件标签按环境开关规则；被构建标签排除的外部绑定不会影响构建缓存，修改未激活规则热构建为 0 次重编；
-- 构建前后运行 `go mod verify` 均保持通过，不污染 `GOMODCACHE`。
+`explain` 应列出 `cmdable.Get` 的 `Trace` 和 `rewriteGet`。检查本地包时可能看不到外部目标，需用上面的命令指定 Redis 包和声明方法，并验证实际调用结果。原生 Go 忽略 `.hf/aop`，外部文件内的 `Require` 无法阻止原生构建。使用 HF 装配的应用还可运行 `hf build .`，再核对 `dist` 中的产物。
 
 ---
 
@@ -1053,7 +1062,7 @@ HF 对核心场景设置了严格的自动化分配门禁（跨 Go 1.26 / 1.27 /
 
 - **同步生命周期**：禁止 `go` 使用 `p`，禁止把 `p` 存进全局变量、结构体字段、切片/map、channel 或延迟返回的闭包，禁止类型转换（`any(p)` / `aop.Point(p)`）及 `append`/`new`/`panic` 等 builtin 传递 `p`。
 - **参数和返回值**　不要把 `p` 或其别名赋给闭包的具名返回值，也不要用 `SetArg`、`SetValue`、`SetResult` 把它写入业务数据。直接写入 `Point` 时，即使业务类型为 `any`，编译期检查也会拒绝。通过函数变量间接调用这些写入函数时，传入 `Point` 或 `*Point` 会在修改槽位前触发 panic。要保留方法名，先读出 `p.Meta().Method`。
-- **延迟调用只读**　`defer` 中可以读取 `Meta`、`Arg`、`Result`、`Receiver`、`Annotation`。例如，`defer audit.LogTag[Tag](p)` 可以调用跨包泛型函数，HF 会用实际的 `Tag` 类型检查函数体。禁止延迟调用 `SetArg`、`SetValue`、`SetResult`、`Proceed`、`ProceedContext`，也不能把 `Point` 延迟传给函数变量或无法确认只读的辅助函数。
+- **延迟调用只读**　`defer` 中可以读取 `Meta`、`Arg`、`Result`、`Receiver`、`Annotation`。例如，`defer audit.LogTag[Tag](p)` 可以调用跨包泛型函数，HF 会用实际的 `Tag` 类型检查函数体。禁止延迟调用 `SetArg`、`SetValue`、`SetResult`、`Proceed`、`ProceedContext`，也不能把 `Point` 延迟传给无法确认只读的辅助函数。局部函数变量只有在编译器可以追踪到确定的只读实现时才能用于 `defer`。
 - **目标与参数边界**：不支持织入 `init` 函数和函数体直接调用 `recover()` 的目标（切面内部可以正常 `recover()` 下游 panic）；匿名参数（`func Foo(int)`）与空白参数（`_ int`）不能通过 `Arg` 按名访问。
 - **构建入口与可复现构建**：必须通过 `hf go` / `hf test` / `hf build` 构建；织入带版本号的第三方依赖时，HF 会在用户缓存目录（`hf/aop/v1`）生成只读替换副本，同一缓存根目录下重复构建字节一致，跨机器要实现字节级可复现构建需统一缓存根目录（`HOME` / `XDG_CACHE_HOME` / `LocalAppData`）。
 
@@ -1085,6 +1094,8 @@ hf aop clean [PACKAGE]                                               # 清理源
 
 同一个应用包可以同时有源码绑定和 `.hf/aop` 外部绑定。修改任意一处后，先用 `hf aop explain` 核对顺序，再运行 `hf aop sync --check`。快照过期时，运行 `hf aop sync` 更新注释，或用 `hf aop clean` 清除快照。同步和清理只改本模块的真实源文件，外部依赖和绑定文件保持原样。`hf aop gen --dry-run` 也可以为这类本地包里的目标预览切面模板。
 
+对于含 `import "C"` 的本地文件，`hf aop sync` 把编译位置映射回实际源文件。先运行 `hf aop sync --check` 确认快照是否过期，更新后再检查一次。无法定位真实源文件时应先核对构建条件，避免手改 Go 缓存中的文件。
+
 ### 14.2 `hf aop check` 静态检查与 JSON 输出
 
 `hf aop check` 静态分析当前模块源码与激活的 `.hf/aop/` 绑定。绑定目录遵循第 10.2 节的规则。Go 包解析使用 `GOWORK=off`，不联网下载依赖，也不启动应用。仅靠 `go.work` 才能解析的依赖可能导致离线检查失败。加上 `--strict` 会将未用 `aop.Require` 保护的 `optional_binding` 警告升级为错误：
@@ -1103,6 +1114,7 @@ hf aop clean [PACKAGE]                                               # 清理源
 | `parameter "x" has type A, got B; use aop.Arg[A]` | 泛型类型实参须与目标精确一致（具名类型与底层类型不同）；按建议修改 |
 | `result N has type A, got B; use aop.Result[A]` | 结果类型不匹配；按当前文件作用域给出的建议修改 |
 | `business result N is out of range` / `requires a business result` | 下标越界或目标只有末尾 `error`（`error` 由 `Proceed()` 返回，不占下标） |
+| `legacy aop.Bind` 等旧版声明错误 | 核对 CLI、应用随附的 HF 源码和模块版本，按[迁移指南](aop-migration.md#从旧版编译期-aop-升级)成套更新 |
 | `cannot defer SetResult` / `cannot defer Proceed` | `defer`（含其调用的同包 helper）只能读 `Point`，不能写或委托 |
 | `Point access must be synchronous` / `cannot store Point` | 存在 `go` 异步使用或向非局部变量存储；先同步取出值再传普通变量 |
 | `nil aspect <name>` / `nil annotation provider <name>` | 包初始化阶段传入了 `nil` 切面指针或 `nil` 动态注解函数；检查初始化顺序 |
