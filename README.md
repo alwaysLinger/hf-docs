@@ -10,6 +10,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 | 已有项目 | 从这里开始 |
 | --- | --- |
+| 只用缓存、队列或本地调度 | [选择应用骨架](quick-start/cli.md#选择应用骨架) · [核对注册对象](core/components.md#使用内置组件) |
 | 按包名、类型或方法查接口 | [Go API 参考手册](api/go/README.md) · [按用途选包](#go-api-参考手册) |
 | 生成包与已有目录重名 | [保留业务名并指定 Go 包名](quick-start/cli.md#单独指定生成包名) |
 | 查命令、运行或调试应用 | [命令速查](quick-start/cli.md#命令速查) · [查看装配](quick-start/cli.md#查看命令与装配) · [自动重启](quick-start/cli.md#开发时自动重启) |

@@ -54,7 +54,42 @@
 
 所有预设都会在项目根目录创建 [`AGENTS.md`](structure.md)，并提供默认首页 `GET /`。访问首页可以看到 `{"method":"GET","message":"Hi, HF."}`。已有项目升级工具后不会自动添加首页或覆盖项目指南。
 
-在最小应用上用 `--with` 选择组件。`cache` 会引入 `orm`，`schedule` 会引入 `queue`。`database`、`redis`、`sentry`、`rabbit` 可单独选择。需要 Redis 队列和 RabbitMQ 发布器时用 `--with queue,rabbit`。默认随附本地运行时。若已有可从 Go 模块代理下载的版本，可用 `hf new --require VERSION DIR MODULE` 固定依赖。请使用明确的模块版本号。
+### 单独选择缓存、队列和调度
+
+在支持以下选项的主线 CLI 中，`--with` 默认从 `minimal` 开始。只想读写缓存时选 `cache-store`。需要商品示例时选 `cache`，它还会加入 ORM 和 MySQL。已有项目更新 CLI 后，原来的模板和装配保持不变。
+
+~~~sh
+hf new --with cache-store prices example.org/prices
+hf new --with queue-core labels example.org/labels
+hf new --with queue-redis mail example.org/mail
+hf new --with schedule-local clock example.org/clock
+hf new --with cache-store,queue-redis,schedule-local offers example.org/offers
+~~~
+
+进入对应目录，用 `hf run app info` 查看启用的能力，用 `hf list --app` 查看可执行命令。下表列出 `modules/app/` 中的新增入口。所有项目沿用最小应用的 HTTP 和配置入口。声明了客户端的项目在访问 `/readyz` 和执行生产预检时会检查对应连接。
+
+| 选项 | 注册对象和配置 | 入口和服务 |
+| --- | --- | --- |
+| `database` | `*sql.DB`、数据库路由器，`database.*` | MySQL 连接池，不建商品表 |
+| `orm` | 加入 `database` 和商品目录 | `catalog migrate`、`/items` 读写，需 MySQL |
+| `redis` | `*redis.Client`，`redis.*` | 共享 Redis 客户端 |
+| `cache-store` | 加入 `redis` 和 `*cache.Store`，使用 `redis.prefix` | [直接注入缓存](../data/cache.md)，读写只需 Redis |
+| `cache` | 组合 `orm` 和 `cache-store` | 带读缓存的商品示例，需 MySQL 和 Redis |
+| `queue-core` | `*queue.Registry`，无代理配置 | 用 `hf make job` 与 `hf make consumer` [本地处理消息](../services/queue.md#选择对应的消费者) |
+| `queue-redis` | 注册表、Redis 组件和 `*redisstream.Driver`，`queue.group`、`queue.idle` | `jobs publish`、`jobs work`，需 Redis Streams |
+| `queue` | 包含 `queue-redis`、可靠任务队列和示例任务 | 另有 `jobs dispatch`、`jobs run`、查询和重放、`/jobs/{id}` 与 `worker`，需 Redis |
+| `schedule-local` | `schedule.rule`，UTC 本地回调 | [进程内触发](../services/scheduler.md#在本进程运行任务)，无需 Redis 服务或消费者 |
+| `schedule` | 加入 `queue`，`schedule.rule` | `schedule` 向 Redis 投递，另启 `worker` |
+| `rabbit` | `OpenRabbitPublisher` 工厂，调用方指定 URL 和交换机 | 仅创建发布器时连接 RabbitMQ，调用方关闭 |
+| `rpc` | `*rpc.Server`，复用 HTTP 监听地址 | `POST /rpc`，提供 `/app/ping`，选了 ORM 还可查商品 |
+| `metrics` | 记录器、信号和 HTTP 中间件 | `GET /metrics`，无需采集服务即可访问 |
+| `sentry` | `*sentry.Integration`，`sentry.enabled` 默认关闭 | 与指标共用记录器，开启上报需配置 DSN |
+
+`service` 组合了 `rpc,cache,schedule,metrics`。组合 `orm,cache-store` 与 `cache` 效果相同。显式选择 `redis` 或 `queue-core`，再添加依赖它的选项，不会重复创建客户端或注册表。`queue-core,queue-redis` 在 `app info` 中显示为 `queue-redis`。本地调度与队列可以共存，本地回调不会向队列投递。
+
+重复同名选项、未知名称、同时选择 `schedule` 和 `schedule-local`，或在 `orders`、`service` 上追加 `--with` 都会报错。`hf new` 在临时目录生成并编译，失败时不留下目标项目，也不覆盖已有目录。直接调用 [`hf.CreateProject`](../api/go/application.md#hf) 只写文件。
+
+默认在 `framework/` 随附运行时。磁盘上有通用 ORM 源码不代表应用编译了 ORM。检查实际依赖可运行 `GOWORK=off go list -deps .`。要使用已发布的精确版本，可在目录名前加 `--require VERSION`。若该版本缺少所选包，请改用支持它的版本，或去掉 `--require` 使用随附源码。工具不会自动换版生成工程。
 
 ## 生成业务代码
 

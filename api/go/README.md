@@ -31,7 +31,7 @@
 | 按名称调用扩展函数 | [`macro.Registry`](context.md#macro) 在运行时注册和查找函数 | 每个注册表单独保存扩展，共享时传递同一个指针。 |
 | 为方法增加切面 | `aspect.Bind` 直接返回可调用的方法，`aop.Weave` 是编译期标记 | [核对构建方式](../../core/aop.md)，避免漏掉织入步骤。 |
 
-主线 CLI 的随附运行时默认包含 `codec/json`、`macro`、`view/blade`、`rpc/wire`、`openapi`、`httpserver`、`database/transaction`、`poolguard/mysqlsession`、`cache/lru`、`config/provider`、`elasticsearch` 和 `elasticsearch/projection`。选择 `--with redis`、`--with cache`、`--with queue`、`--with schedule` 或 `--preset service` 时，运行时还包括 `counter`。其中后三种选项启用队列，并提供 `queue/redisjob`。
+主线 CLI 的随附运行时默认包含 `codec/json`、`macro`、`view/blade`、`rpc/wire`、`openapi`、`httpserver`、`database/transaction`、`poolguard/mysqlsession`、`cache/lru`、`config/provider`、`elasticsearch` 和 `elasticsearch/projection`。选择[需要 Redis 客户端的骨架](../../quick-start/cli.md#选择应用骨架)时还会附带 `counter`。单独选择 `schedule-local` 会编译 go-redis，但不附带 `counter`。`queue-redis` 引入 `queue/redisstream`，而 `queue`、`schedule` 和 `service` 还提供 `queue/redisjob`。
 
 同一文件需要运行时和组件配置时，为组件使用明确的导入别名，例如 `dbcomponent "github.com/hyperf/hf/components/database"`。这样 `dbcomponent.Options` 和 `database.Session` 可以共用。其余可按需使用 `queuecomponent`、`rediscomponent`、`sentrycomponent`。若同时使用原生 gRPC 与 HF，保留 `grpc.Server`，把 `github.com/hyperf/hf/grpc` 导入为 `hfgrpc`。组件发现所用的 `//hyperf:component` 空白导入仍需保留。
 
@@ -76,7 +76,7 @@
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF bebca70 的公开声明](https://github.com/hyperf/hf/blob/bebca70426a7035b1b887822b09abc86a4879701/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 9324fe2 的公开声明](https://github.com/hyperf/hf/blob/9324fe2583621f4b594d41bfcc99734d49ac5673/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 

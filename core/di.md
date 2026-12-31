@@ -151,6 +151,8 @@ func Size(_ context.Context, _ []string, files *di.Lazy[*os.File]) (string, erro
 
 ## 核对入口依赖
 
+在 HF 框架仓库的商店示例中，可分别执行 `hf explain 'GET /products/{id}' .` 和 `hf explain 'POST /orders' .`，再核对 `wired/manifest.json`。商品和订单共用 `modules/shopresources` 的数据库和 Redis 工厂。单独装配任一业务模块时都要保留共享模块。业务代码借用连接池，应用退出时由容器统一关闭。只看 `go list -deps` 无法确认这些运行时对象由谁提供。
+
 在同一应用目录、同一组构建标签、工作区和配置来源下，运行 `hf generate .` 和 `hf check .`。以应用的实际名称查询，例如 `hf explain 'job greeting'`、`hf explain 'service greeting'` 或 `hf explain 'POST /services/greeting'`。
 
 1. 先看处理函数属于应用模块、组件模块还是随附的运行时服务。相同包名不表示同一个模块，请核对完整导入路径。

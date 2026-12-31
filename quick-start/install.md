@@ -122,9 +122,9 @@ go install -trimpath "github.com/hyperf/hf/cmd/hf@${version:?set version}"
 
 ### 核对固定模块的客户端配置
 
-使用当前 CLI 新建 `--with cache`、`--with queue` 或 `--preset service` 工程时，同一版本的固定模块与随附运行时都通过组件创建客户端。核对 Redis 用户、逻辑库和重试设置，以及使用 MySQL 时的连接池上限与超时。可在隔离环境写入一个带唯一前缀的键，直接查询指定逻辑库，确认没有写到默认库。
+使用当前 CLI 新建 `--with cache-store`、`--with cache`、`--with queue-redis`、`--with queue` 或 `--preset service` 工程时，同一版本的固定模块与随附运行时都通过组件创建客户端。核对 Redis 用户、逻辑库和重试设置，以及使用 MySQL 时的连接池上限与超时。可在隔离环境写入一个带唯一前缀的键，直接查询指定逻辑库，确认没有写到默认库。
 
-如果固定的旧版缺少模板所需组件，`hf new` 会返回 `framework_incompatible`。选择具备这些组件的兼容版本，或省略 `--require` 使用当前 CLI 随附的运行时。工具不会自动替换你指定的模块。启用队列时，固定的模块还须提供 [`queue/redisjob`](../api/go/queue.md#queueredisjob)。
+如果固定的旧版缺少模板所需组件，`hf new` 会返回 `framework_incompatible`。选择具备这些组件的兼容版本，或省略 `--require` 使用当前 CLI 随附的运行时。工具不会自动替换你指定的模块。`queue-core` 需要注册表，`queue-redis` 还需要 `components/queue` 和 `queue/redisstream`。选择 `queue`、`schedule` 或 `service` 时，固定的模块还须提供 [`queue/redisjob`](../api/go/queue.md#queueredisjob)。
 
 已有工程的构造函数不会随 CLI 升级自动改变。在临时目录按原选项创建参考工程，比较 `modules/app` 的组件导入和客户端创建逻辑。切换逻辑库前先核对旧库的缓存、未处理消息与写入方，按业务安排迁移或排空。回退时同时恢复应用代码和配置。
 

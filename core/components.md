@@ -32,12 +32,14 @@ go test -mod=readonly ./...
 | --- | --- | --- |
 | `database` | `*sql.DB`、[`*database.Router`](../data/database.md#配置读写池和建连回退) | `database.dsn`、`max_open=16`、`max_idle=4`、`lifetime=3m`、`idle_timeout=0s` |
 | `redis` | `*redis.Client` | `redis.addr`、`password`、`prefix`、`db=0`、`dial_timeout=2s` |
-| `queue` | `*queue.Registry`、`*redisstream.Driver` | `queue.group=registry`、`queue.idle=30s`，使用共享 Redis 客户端 |
+| `queue-redis` 或 `queue` | `*queue.Registry`、`*redisstream.Driver` | `queue.group=registry`、`queue.idle=30s`，使用共享 Redis 客户端 |
 | `sentry` | `*sentry.Integration` | `sentry.enabled=false`、`dsn`、`environment`、`release`、`capacity=256`、`logs=false`、`metrics=false`、`profile_labels=false` |
 
 `database` 只提供 MySQL 连接能力。需要商品表和示例路由时，请选 `orm`。
 
 `redis` 可以单独使用。修改 `queue.group` 只影响 `jobs publish` 和 `jobs work` 使用的普通注册任务流。持久化重试队列与示例 worker 各用自己的流。
+
+只用注册表时选 `queue-core`，注册表由应用提供。选 `queue-redis` 时，`components/queue` 同时提供注册表和驱动，并引入 `components/redis`。若再选 `cache-store`，缓存和队列共享同一个客户端。可在 `wired/manifest.json` 的 `construction` 中核对 `components/redis.OpenClient` 只出现一次。用[骨架选项表](../quick-start/cli.md#单独选择缓存队列和调度)区分模板入口和外部组件。
 
 ### 修改配置
 

@@ -8,9 +8,23 @@
 
 本文用 [`queue/redisjob`](../api/go/queue.md#queueredisjob) 管理任务状态。它把任务正文、租约、重试计划和死信保存在 Redis。票据由独立的投递驱动传递，下面的示例用 [`queue/redisstream`](../api/go/brokers.md#queueredisstream) 读写 Redis Streams。
 
-队列模板直接导入 `github.com/hyperf/hf/queue/redisjob`。使用 `--require` 时，指定的框架版本必须包含这个包。已有项目[更新包路径](../api/go/README.md#迁移已更名的包)时，请保留原 Redis 实例、任务前缀和投递目标。仅为更改包名无需重放任务。
+完整的 `--with queue` 模板直接导入 `github.com/hyperf/hf/queue/redisjob`。使用 `--require` 时，指定的框架版本必须包含这个包。已有项目[更新包路径](../api/go/README.md#迁移已更名的包)时，请保留原 Redis 实例、任务前缀和投递目标。仅为更改包名无需重放任务。
 
 ## 选择对应的消费者
+
+只要注册表和本地消费者时，用以下命令生成一条任务并立即处理，无需 Redis。
+
+~~~sh
+hf new --with queue-core labels example.org/labels
+cd labels
+hf make job label
+hf make consumer inbox
+hf build .
+./dist/app consume inbox "$(./dist/app job label sku-7 tea)"
+cat var/jobs/results/label/job-sku-7.txt
+~~~
+
+处理成功返回 `handled`，文件内容为 `TEA`。要让多个进程通过 Redis Streams 传递消息，可在新项目选择 `--with queue-redis`，生成相同的任务声明，用下表第二行的命令发布和消费。此选项不带可靠队列或 HTTP 任务示例。`--with queue` 提供三行入口中的队列与消费者，定时投递另选 `schedule`。
 
 | 投递方式 | 启动进程 | 数据和失败处理 |
 | --- | --- | --- |

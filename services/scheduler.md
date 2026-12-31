@@ -4,6 +4,23 @@
 
 如果任务只需按时投递，允许稍后执行，用模板里的 `schedule` 和 `worker` 即可。前者按规则向 Redis 投递任务，后者消费任务并保存结果。需要在指定时区执行、让多个实例争用同一次任务，或补跑停机期间错过的任务时，用 [`schedule.SlotJob` 编写调度命令](#编写可补跑的多实例任务)。
 
+## 在本进程运行任务
+
+单机清理临时文件等任务可以直接使用本地调度。先用回调输出验证时刻。
+
+~~~sh
+hf new --with schedule-local timer example.org/timer
+cd timer
+hf build .
+./dist/app schedule list
+./dist/app schedule --once
+HF_CFG__SCHEDULE__RULE='* * * * * *' ./dist/app schedule
+~~~
+
+默认规则是 `tick UTC 0 * * * * *`。`--once` 立即输出一次 `tick` 并结束。最后一条命令每秒输出一次，按 Ctrl+C 停止。将 `modules/app/schedule.go` 中的回调替换为自己的业务操作，并传递取消信号。每个副本独立触发，没有跨副本去重、分布式租约或消息投递。
+
+本地模式没有 Redis 配置，也不创建客户端。`schedule` 包同时提供分布式调度，构建时仍会编译 go-redis 和 cron。下面介绍需要 Redis 服务的队列调度。
+
 ## 启动调度器
 
 本例用三个终端分别运行消费者、查询服务和调度器。准备一套独立的 Redis 6.2 或更高版本实例。默认连接 `127.0.0.1:6379`，使用其他地址时，在三个终端设置相同的 `HF_CFG__REDIS__ADDR`。

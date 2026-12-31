@@ -55,7 +55,7 @@ type Options struct
 
 `github.com/hyperf/hf/cache` · [源码](https://github.com/hyperf/hf/tree/main/cache)
 
-只在单个进程内复用数据时，选用 [`cache/lru`](#cachelru)。随附运行时要使用 Redis 缓存，创建项目时选择 `--with cache` 或 `--preset service`。
+只在单个进程内复用数据时，选用 [`cache/lru`](#cachelru)。随附运行时要使用 Redis 缓存，创建项目时选择 `--with cache-store`、`--with cache` 或 `--preset service`。
 
 跨进程共享缓存时，用 `New(client, namespace)` 创建 `Store`。应用负责关闭传入的同步 Redis 客户端，不能传入管道。命名空间限 1～64 个英文字母、数字、下划线或连字符。键不能为空，写入和租约的有效期至少为 1 毫秒。
 
@@ -152,7 +152,7 @@ type Model[T any, K comparable] struct
 
 在一个进程内计数，声明 `var hits counter.Local`，把 `&hits` 传给需要 `counter.Counter` 的函数。零值即可使用。多个 goroutine 可以共享同一指针，首次使用后不要复制 `Local`。`Add` 返回累加后的值，`Load` 读取当前值。调用前上下文已经取消时，两个方法都会返回相应错误。
 
-随附运行时只在启用 Redis 时包含此包，即选择 `--preset service` 或用 `--with` 加入 `redis`、`cache`、`queue`、`schedule` 中的任一组件。使用 `Local` 无需连接 Redis。
+随附运行时只在启用 Redis 时包含此包，即选择 `--preset service` 或用 `--with` 加入 `redis`、`cache-store`、`cache`、`queue-redis`、`queue`、`schedule` 中的任一组件。使用 `Local` 无需连接 Redis。
 
 多个实例要统计同一项指标时，调用 `NewShared(client, key)`，传入由应用管理的 Redis 客户端和非空键。键不存在时 `Load` 返回 `0, nil`，`Add` 通过 `INCRBY` 原子更新，不主动设置过期时间。若写入后连接中断，服务器可能已计数，直接重试会有重复累加的风险。
 

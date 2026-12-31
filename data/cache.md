@@ -78,7 +78,7 @@ func TestCachedProductID(t *testing.T) {
 
 ## 配置 Redis
 
-用 `hf new --preset minimal --with cache` 创建的[商品应用](database.md#准备商品应用)已在 `modules/app/redis.go` 引入 Redis 组件并注册缓存。命令或路由处理函数需要 Redis 客户端时，在参数里写 `*redis.Client`，需要缓存时写 `*cache.Store`。
+只用 Redis 缓存时，运行 `hf new --with cache-store prices example.org/prices`。它提供缓存和 Redis 客户端，不注册数据库或商品路由。用 `hf new --preset minimal --with cache` 创建的[商品应用](database.md#准备商品应用)已在 `modules/app/redis.go` 引入 Redis 组件并注册缓存。命令或路由处理函数需要 Redis 客户端时，在参数里写 `*redis.Client`，需要缓存时写 `*cache.Store`。
 
 在环境配置中设置 `redis.addr`、`redis.password` 和 `redis.prefix`。缓存和队列用 `prefix` 构造键，直接调用 Redis 客户端时要自行拼好完整键。
 

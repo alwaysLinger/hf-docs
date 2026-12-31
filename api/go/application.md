@@ -11,7 +11,7 @@
 在自己的工具里创建 HF 应用时，给出尚不存在的目录和合法的 Go 模块路径。`hf.Create("shop", "example.org/shop")` 会创建默认订单应用，在 `framework/` 中随附可随项目一起移动的运行时。`Framework` 是框架的模块路径，应用不能占用它或它的子路径。
 
 - `CreateVersion` 的版本留空时与 `Create` 相同。传入符合该模块路径的规范 Go 版本时，应用通过 `go.mod` 固定依赖，`main` 等分支名无效。
-- `CreateProject` 用 `ProjectOptions` 选择[应用骨架](../../quick-start/cli.md#选择应用骨架)。`Preset` 和 `With` 都留空等同于 `orders`。指定 `minimal` 或只填 `With` 可按需组合组件，例如 `cache` 会引入 `orm`，`schedule` 会引入 `queue`。`orders` 和 `service` 不能再搭配 `With`。
+- `CreateProject` 用 `ProjectOptions` 选择[应用骨架](../../quick-start/cli.md#选择应用骨架)。`Preset` 和 `With` 都留空等同于 `orders`。指定 `minimal` 或只填 `With` 可按需组合组件，例如 `cache` 会引入 `orm`，`schedule` 会引入 `queue`。主线可填 `With: []string{"cache-store", "queue-core", "schedule-local"}`，分别获得 Redis 缓存、注册表和本地调度。需要 Redis Streams 时把 `queue-core` 改成 `queue-redis`。`orders` 和 `service` 不能再搭配 `With`。未知名称、重复名称或同时指定两种调度模式在创建目录前报错。
 
 创建过程只写文件，不下载依赖、不运行 Go 工具。父目录须已存在，写入中途失败后先检查已生成的文件，再选择新目录重试。
 
