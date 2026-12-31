@@ -30,7 +30,7 @@ HF 的编译期 AOP（`github.com/hyperf/hf/aop`）通过 Go `-toolexec` 与临�
 - **只有一种切面写法**：不分 `Before` / `After` / `Around`，所有切面都实现同一个方法 `Process(ctx context.Context, p aop.Point) error`（普通函数用 `aop.Func` 包一下）。在 `p.Proceed()` 前改参数就是前置，直接 `return err` 不调下游就是拦截，在 `p.Proceed()` 后或 `defer` 里读结果就是后置，放循环里多调几次就是重试。
 - **编译期按需织入，默认 0 分配**：Go 没有运行时类代理，靠反射拦方法每次调用都会装箱分配，拼错参数名也要到线上才报错。HF 在编译阶段通过 `-toolexec` 和临时 overlay 生成包装代码：切面里用到了哪个参数、哪个返回值、哪个注解，就只把对应的局部变量取地址留在栈上，没用到的不打包，并在编译期直接检查名字和类型。
 - **性能与灵活度的取舍（快慢双轨）**：
-  - 平时在切面里直接用 `p`，或者拆成同包辅助函数、Aspect 自己的其他方法、局部别名、立即闭包，全部走**快路径**：**0 分配 + 编译期查错**。
+  - 平时在切面里直接用 `p`，或者拆成未织入的同包辅助函数、Aspect 自己未织入的其他方法、局部别名、立即闭包，全部走**快路径**：**0 分配 + 编译期查错**。
   - 同步传递 `p` 给跨包工具函数、接口、函数变量，或用变量指定参数名和下标时，仅当前层会改用全量槽位。用 `hf aop explain` 核对哪些层发生了降档。捕获 `p` 的闭包还需要通过同步性检查。
 
 ---
@@ -611,8 +611,8 @@ hf aop explain ./repo 'Store[int].At[string]'
 - 切面体内直接用 `p`；
 - 局部别名：`q := p`、`var r aop.Point; r = q`；
 - 立即调用的匿名闭包：`func(pt aop.Point) { ... }(p)`；
-- 同包静态辅助函数：`recordHelper(p)`、多层调用 `step1(p) -> step2(p)`、泛型辅助函数 `readArg[string](p)`、递归/互递归函数；
-- Aspect 自身方法或其他同包具体类型的方法：`a.checkKey(p)`、`defer a.logResult(p)`（跨包切面调用**自己包里**的私有辅助方法同样走快路径）；
+- 未织入的同包静态辅助函数，如 `recordHelper(p)`、多层调用 `step1(p) -> step2(p)`、泛型辅助函数 `readArg[string](p)`、递归/互递归函数；
+- 未织入的 Aspect 自身方法或其他同包具体类型的方法，如 `a.checkKey(p)`、`defer a.logResult(p)`（跨包切面调用**自己包里**的私有辅助方法同样走快路径）；
 - 方法表达式：`(aop.Point).Proceed(p)`。
 
 ~~~go
@@ -685,7 +685,9 @@ var _ = aop.Require(aop.Weave(Fetch, aop.WithAspect(&AuditAspect{})))
 
 `cb(p)` 仍使用动态槽位。对于初始化后未改写、未取址的局部函数变量，HF 可以跟踪直接赋给它的同包函数或函数字面量，检查是否在 `defer` 中写入或继续委托。经由接口、可变函数变量等无法确定目标的调用，调用者仍须保证同步执行、用完即弃。避免在这些回调里延迟修改参数或结果。
 
-直接调用 `cb(p)` 与把捕获 `p` 的闭包交给别的函数有区别。闭包可立即调用，也可交给能确认直接同步调用它的同包函数，或作为 `(*cache.Store).Remember` 的加载函数。`context.AfterFunc` 和无法确认同步执行的回调会被拒绝。若只需异步记录日志，先在切面内取出所需字段，再把这些值传给回调。
+捕获 `p` 的闭包可以立即调用，也可以交给未织入且能确认直接同步调用它的同包函数。HF 会拒绝 `context.AfterFunc` 等无法确认同步执行的回调。若只需记录日志，先读出 `method := p.Meta().Method`，再让闭包使用 `method`。
+
+`(*cache.Store).Remember` 在缓存未命中时会把加载函数交给内部的 `fill`。默认情况下，加载函数可以捕获 `p`。如果给 `Remember` 或 `fill` 织入了切面，切面就有机会保存加载函数。此时 HF 会拒绝捕获 `p` 的写法。给 `Get` 单独织入切面不影响这条规则。
 
 先定义一个跨包工具包 `exthelper`。
 
@@ -1062,7 +1064,8 @@ HF 对核心场景设置了严格的自动化分配门禁（跨 Go 1.26 / 1.27 /
 
 - **同步生命周期**：禁止 `go` 使用 `p`，禁止把 `p` 存进全局变量、结构体字段、切片/map、channel 或延迟返回的闭包，禁止类型转换（`any(p)` / `aop.Point(p)`）及 `append`/`new`/`panic` 等 builtin 传递 `p`。
 - **参数和返回值**　不要把 `p` 或其别名赋给闭包的具名返回值，也不要用 `SetArg`、`SetValue`、`SetResult` 把它写入业务数据。直接写入 `Point` 时，即使业务类型为 `any`，编译期检查也会拒绝。通过函数变量间接调用这些写入函数时，传入 `Point` 或 `*Point` 会在修改槽位前触发 panic。要保留方法名，先读出 `p.Meta().Method`。
-- **延迟调用只读**　`defer` 中可以读取 `Meta`、`Arg`、`Result`、`Receiver`、`Annotation`。例如，`defer audit.LogTag[Tag](p)` 可以调用跨包泛型函数，HF 会用实际的 `Tag` 类型检查函数体。禁止延迟调用 `SetArg`、`SetValue`、`SetResult`、`Proceed`、`ProceedContext`，也不能把 `Point` 延迟传给无法确认只读的辅助函数。局部函数变量只有在编译器可以追踪到确定的只读实现时才能用于 `defer`。
+- **辅助函数的织入范围**　不要把 `p` 传给已织入的同包辅助函数。即使原函数只读取方法名，包装它的切面也能接触到 `p`。可以先取出方法名再传入，或把辅助函数从匹配范围中排除。HF 按实际命中的泛型实例和监听器判断。只织入 `read[string]` 时，仍可延迟调用只读的 `read[int](p)`。只有元数据且没有匹配监听器的注解也不影响只读检查。
+- **延迟调用只读**　`defer` 中可以读取 `Meta`、`Arg`、`Result`、`Receiver`、`Annotation`。例如，`defer audit.LogTag[Tag](p)` 可以调用跨包泛型函数，HF 会用实际的 `Tag` 类型检查函数体。如果它又把 `p` 交给已织入的函数，HF 无法确认整个调用只读，会拒绝这条 `defer`。禁止延迟调用 `SetArg`、`SetValue`、`SetResult`、`Proceed`、`ProceedContext`，也不能把 `Point` 延迟传给无法确认只读的辅助函数。局部函数变量只有在编译器可以追踪到确定的只读实现时才能用于 `defer`。
 - **目标与参数边界**：不支持织入 `init` 函数和函数体直接调用 `recover()` 的目标（切面内部可以正常 `recover()` 下游 panic）；匿名参数（`func Foo(int)`）与空白参数（`_ int`）不能通过 `Arg` 按名访问。
 - **构建入口与可复现构建**：必须通过 `hf go` / `hf test` / `hf build` 构建；织入带版本号的第三方依赖时，HF 会在用户缓存目录（`hf/aop/v1`）生成只读替换副本，同一缓存根目录下重复构建字节一致，跨机器要实现字节级可复现构建需统一缓存根目录（`HOME` / `XDG_CACHE_HOME` / `LocalAppData`）。
 
