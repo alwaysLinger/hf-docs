@@ -238,11 +238,41 @@ go run . products title
 
 ## 需要缓存完整模型时
 
-要按主键缓存完整模型，请导入 `github.com/hyperf/hf/orm/modelcache`。CLI 随附运行时不包含这个子包，即使启用了 ORM 和缓存也需要[使用提供该包的完整框架模块](../quick-start/install.md#按提交安装)。
+要按主键缓存完整模型，请导入 `github.com/hyperf/hf/modelcache`。这个包可以直接配合 SQL 使用，无需引入 ORM。CLI 随附运行时不包含它，即使启用了缓存也需要[使用提供该包的完整框架模块](../quick-start/install.md#按提交安装)。
 
-用 [`modelcache.New`](../api/go/cache.md#ormmodelcache) 创建模型缓存，依次传入 `*cache.Store`、有效期、主键提取函数和缓存键构造函数。模型必须能通过 JSON 无损还原所需字段。
+用 [`modelcache.New`](../api/go/cache.md#modelcache) 创建模型缓存 `memo`，依次传入 `*cache.Store`、有效期、主键提取函数和缓存键构造函数。模型必须能通过 JSON 无损还原所需字段。完整商品与单独的商品标题应使用不同的缓存键。
 
-搭配[数据库会话](database.md#连接池和读写分离)时，普通会话缓存未命中，`Model.Find` 会从主库回填并核对主键。事务中的会话、提交后固定读主库的会话以及带 GTID 位置的会话会绕过共享缓存。`Model.AfterCommit` 可接到 ORM 的同名回调，`Forget` 可补做单条缓存删除。
+### 直接用 SQL 加载商品
+
+沿用[商品应用](database.md#准备商品应用)的 MySQL 表和 `models.Product`。将下面的加载函数传给 `memo.Find(ctx, session, 42, loadProduct)`。查询要用传入的 `db`，这样 [`database.Session`](database.md#连接池和读写分离) 才能决定在哪条连接上读取。
+
+~~~go
+func loadProduct(ctx context.Context, db database.Executor, key uint64) (models.Product, error) {
+    var p models.Product
+    err := db.QueryRowContext(ctx,
+        "SELECT id, category_id, title, deleted_at FROM products WHERE id = ? AND deleted_at IS NULL",
+        key,
+    ).Scan(&p.ID, &p.CategoryID, &p.Title, &p.DeletedAt)
+    return p, err
+}
+~~~
+
+普通会话首次未命中时，`Find` 调用加载函数从主库查询，核对主键后回填缓存。再次命中时不会执行加载函数。事务中的会话、提交后固定读主库的会话以及带 GTID 位置的会话会绕过共享缓存。直接写 SQL 时，可在 [`tx.AfterCommit`](#在事务提交后删除旧值) 的闭包中返回 `memo.Forget(ctx, key)`，这里的 `key` 是商品主键。
+
+### 在 ORM 提交后删除模型缓存
+
+使用 [`orm.Options`](orm.md#创建带软删除的模型) 时，让业务代码从提交后的商品中提取主键。假设 `opts` 已配置好主键和软删除规则，`memo` 是 `*modelcache.Model[models.Product, uint64]`。在调用 `orm.New(repo, opts)` 前设置回调。
+
+~~~go
+id := opts.Key
+opts.AfterCommit = func(ctx context.Context, _ orm.Event, v models.Product) error {
+    return memo.Forget(ctx, id(v))
+}
+~~~
+
+如果已有 `AfterCommit`，请在原回调中合并删除逻辑，避免覆盖已有操作。两项操作相互独立时，可以用 `errors.Join` 汇总各自的错误，确保前一项返回错误时仍尝试后一项。
+
+先读取商品 42 填充缓存，再修改并提交。删除成功后，下次读取应重新加载商品。回滚时不会触发回调。若[事务状态](database.md#显式事务)为 `committed` 而删除失败，只重试删除，不要重复业务写入。需要跨进程恢复时，改用下面的失效队列，同一个键不必再单独登记删除回调。
 
 ## 持久化失效补偿
 

@@ -78,7 +78,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | [资源、模板与接口描述](api/go/contracts.md) | 控制输出字段、渲染页面、用 [`view/blade`](api/go/contracts.md#viewblade) 转换 Blade 模板、描述和调用 HTTP 接口。 |
 | [数据库与事务](api/go/database.md) | 配置连接池、按主键查询、控制写入条件，用 [`database/transaction`](api/go/database.md#databasetransaction) 处理事务结果。 |
 | [ORM 与索引](api/go/orm.md) | 加载关联、跟踪写入结果，用 [`elasticsearch/projection`](api/go/orm.md#elasticsearchprojection) 同步索引。 |
-| [缓存与存储](api/go/cache.md) | 用 [`cache/lru`](api/go/cache.md#cachelru) 在进程内缓存数据，通过 Redis 共享缓存和租约，或用 [`orm/modelcache`](api/go/cache.md#ormmodelcache) 按主键缓存模型。 |
+| [缓存与存储](api/go/cache.md) | 用 [`cache/lru`](api/go/cache.md#cachelru) 在进程内缓存数据，通过 Redis 共享缓存和租约，或用 [`modelcache`](api/go/cache.md#modelcache) 按主键缓存 SQL 查询或 ORM 返回的模型。 |
 | [队列与可靠投递](api/go/queue.md) | 识别投递结果、用 [`queue/redisjob`](api/go/queue.md#queueredisjob) 管理任务状态和重放，核对事务回执。 |
 | [消息代理](api/go/brokers.md) | 根据确认、重试和接管语义选择消息驱动。 |
 | [RPC 与传输协议](api/go/rpc.md) | 实现跨服务调用、用 [`rpc/wire`](api/go/rpc.md#rpcwire) 读写帧和管理多路复用连接。 |
