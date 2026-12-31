@@ -76,7 +76,7 @@
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF 4d4e7bf 的公开声明](https://github.com/hyperf/hf/blob/4d4e7bf8b71a87341ab1fd77d39beb5b065f72fe/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 9693168 的公开声明](https://github.com/hyperf/hf/blob/9693168238f62982af223ae644ff1978d340d337/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
