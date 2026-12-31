@@ -6,7 +6,7 @@
 
 已有项目中，`hf update` 更新[命令行工具](#更新已安装的命令)，`hf upgrade --plan` 检查[应用依赖](#评估应用升级)，`hf skills update` 更新[编程助手技能](skills.md#只更新技能)。
 
-如果项目仍导入 `github.com/hyperf/hf/src/...` 或 `github.com/hyperf/hyperf-go`，先看对应的 [src 布局迁移](#从-src-布局迁移)或[旧模块迁移](#从旧模块迁移)。
+如果项目仍导入 `github.com/hyperf/hf/src/...`，请先阅读[从 src 布局迁移](#从-src-布局迁移)。
 
 ## 环境要求
 
@@ -105,7 +105,7 @@ go install -trimpath "$module/cmd/hf@$version"
 
 如果已经知道要使用的模块版本，可以跳过提交号解析。把 `version` 设为上一节解析出的版本，或在[发行页](https://github.com/hyperf/hf/releases)核对过的标签。以下命令会在 `~/.local/bin` 安装工具，并创建一个名为 `pinned` 的应用。
 
-先确认该版本的 `go.mod` 声明 `module github.com/hyperf/hf`，CLI 位于 `cmd/hf`。例如，迁移前的 `v0.1.0-beta.1` 候选仍使用旧模块路径，不能把它的版本号直接套用到新路径。
+先确认该版本的 `go.mod` 声明 `module github.com/hyperf/hf`，CLI 位于 `cmd/hf`。原始 `v0.1.0-beta.1` 候选不满足这两个条件，不能把它的版本号用于下面的安装命令。
 
 ~~~sh
 export GOWORK=off
@@ -221,7 +221,7 @@ hf upgrade --plan --json .
 
 对 `bundled` 项目，`missing` 表示缺少最小运行时的必备文件，`local-only` 表示文件只在本地存在，`differs` 表示文件内容不同。差异可能来自历史版本，也可能是本地修改。可选组件只比较已有文件，工具无法据此推断原始版本和预设。
 
-`legacy: true` 表示 `require`、生效的模块替换目标或随附的 `framework/go.mod` 仍声明旧路径，请先按[模块迁移说明](#从旧模块迁移)核对。新旧模块同时出现在 `require` 中或相同来源的 `replace` 指向不同目标时会报告冲突。精确版本的替换优先于通配替换。
+检查应用的 `go.mod` 是否通过 `require` 引入 `github.com/hyperf/hf`。随附运行时的 `framework/go.mod` 也应声明这个模块名。指定精确版本的 `replace` 优先于通配替换。同一来源和版本指向不同目标时，工具会报告冲突。
 
 计划只分析单模块声明，忽略外部工作区。请在副本中验证目标依赖、重新生成装配并对照升级前后的命令清单和应用测试。
 
@@ -235,7 +235,7 @@ hf upgrade --plan --json .
 
 使用固定模块时，额外核对 `go list -m -json github.com/hyperf/hf` 的版本和替换路径，避免仍使用旧的本地运行时。
 
-若应用已使用新模块路径，且目标版本已可下载，可在工程副本里从默认离线工程切换到固定模块。以下命令保留旧运行时目录供回退，解除本模块的本地替换。先检查 `go.mod`，若有按版本设置的其他替换项，先逐项核对。
+确认目标版本可下载后，可在工程副本里从默认离线工程切换到固定模块。以下命令保留旧运行时目录供回退，解除本模块的本地替换。先检查 `go.mod`，若有按版本设置的其他替换项，先逐项核对。
 
 ~~~sh
 export GOWORK=off
@@ -254,7 +254,7 @@ go test -mod=readonly ./...
 
 ## 从 src 布局迁移
 
-这次迁移保留了主模块名 `github.com/hyperf/hf`，把 CLI 和 Go 包移到了仓库根目录。只看 `go.mod` 或 `hf upgrade --plan` 的 `legacy` 字段，无法判断包路径是否已经迁完。
+这次迁移保留了主模块名 `github.com/hyperf/hf`，把 CLI 和 Go 包移到了仓库根目录。只看 `go.mod` 或 `hf upgrade --plan` 无法判断包路径是否已经迁完，还要核对源码中的导入。
 
 | 用途 | 旧布局 | 新布局 |
 | --- | --- | --- |
@@ -276,20 +276,11 @@ GOBIN="$old_bin" GOWORK=off go install github.com/hyperf/hf/src/cmd/hf@605c4902d
 1. 在独立副本中备份应用源码、生成清单、模块文件、随附运行时和原 CLI。用[按提交安装](#按提交安装)中的新入口安装目标版本的工具。在部署脚本和 CI 中同步更改 CLI 路径。
 2. 只在应用自有源码、测试和组件配置中把 HF 包前缀 `github.com/hyperf/hf/src/` 改为 `github.com/hyperf/hf/`。再对照[包名迁移表](../api/go/README.md#迁移已更名的包)检查移动过的包。例如 `src/provider` 现在对应 `config/provider`。检查第三方组件是否已支持相同版本。保留应用自己的目录和其他依赖的导入路径。
 3. 固定模块项目在副本中将 `require` 更新为匹配的精确版本，并检查 `replace`。随附运行时项目用目标 CLI 按原预设和组件选项新建对照应用，核对本地改动后整体更新 `framework/`。不要将两代运行时合并到同一目录。
-4. 在应用副本中设置 `GOWORK=off`。使用旧式切面包装时，先逐包运行 `hf weave`。运行 `hf generate .` 和 `hf check .`，核对生成物与模块变动，再运行 `go test -mod=readonly ./...`。使用编译期切面时改用 `hf go test ./...`。对照原应用的命令、路由和业务测试。
+4. 在应用副本中设置 `GOWORK=off`。使用生成式切面时，先[逐包检查并重新生成包装文件](../core/aspect.md#升级后重新生成包装文件)。运行 `hf generate .` 和 `hf check .`，核对生成物与模块变动，再运行 `go test -mod=readonly ./...`。使用编译期切面时改用 `hf go test ./...`。对照原应用的命令、路由和业务测试。
 
 如果复用原安装目录，`go install` 会保留原来的 `.hf.previous`。更新时遇到旧入口提示，请先[核对并另存旧备份](cli.md#另存旧入口的备份)。
 
 需要回退时，恢复配套的 CLI、应用代码、生成物、依赖文件及随附运行时，再用原工具复测。`hf update --rollback` 仅回退有兼容备份的 CLI。上面的独立安装不会创建该备份。
-
-## 从旧模块迁移
-
-旧模块 `github.com/hyperf/hyperf-go` 与新模块 `github.com/hyperf/hf` 在 Go 中具有不同的包标识。命令仍为 `hf`。在应用副本中完成以下操作，确认通过后再替换原应用。
-
-1. 备份旧 CLI、应用源码、生成清单和模块文件。框架源码仓库可用 `git remote set-url origin https://github.com/hyperf/hf.git` 更新远端。
-2. 同步更新自有代码、组件和测试的 import，以及 `go.mod` 的 require 和 replace。离线工程用新版 CLI 按原预设和原 `--with` 选项创建临时项目，核对并更新随附的 `framework/` 和它的 `go.mod`。固定模块工程使用上面解析的新版本。
-3. 在应用根目录设置 `export GOWORK=off`。如果已有切面包装文件，先用新版 CLI 逐包运行 `hf weave`，例如 `hf weave ./modules/orders`。这能在装配前更新包装文件中的旧导入路径。
-4. 依次执行 `hf generate .`、`hf check .` 和 `go test ./...`。检查 `go list -m all` 中是否仍有依赖引入旧模块。若存在，先同步升级该依赖再传递跨包类型。
 
 ## 常见问题
 
@@ -342,7 +333,9 @@ python3 -B .github/checks/cli/cli6_distribution.py --remote "$(git rev-parse HEA
 
 ## 校验发行包
 
-旧路径 Beta 候选的单服务验证环境为 Linux/amd64，Go 1.26.12 或 1.27.0。该候选的 Linux/arm64、macOS/amd64 和 macOS/arm64 只有交叉构建检查。在可信的 GitHub Pre-release 中核对提交和工具链，下载四个压缩包和 `SHA256SUMS` 到独立目录。下例以旧路径的 Beta 候选为例，在包含四个压缩包和 `SHA256SUMS` 的目录中执行，使用 GNU 工具验证 Linux/amd64 包。
+以下步骤仅用于核验原始 `v0.1.0-beta.1` 候选的二进制包。该候选的单服务验证环境为 Linux/amd64，Go 1.26.12 或 1.27.0。Linux/arm64、macOS/amd64 和 macOS/arm64 只有交叉构建检查。
+
+先从可信来源核对候选提交和工具链。取得四个压缩包和 `SHA256SUMS` 后，放到独立目录中。下面用 GNU 工具验证 Linux/amd64 包。
 
 ~~~sh
 sha256sum -c SHA256SUMS

@@ -24,7 +24,7 @@ hf make listener note
 | [`aspect_note`](../core/aspect.md) | 调用生成的 `Service.Process` 时，`Normalize` 先去掉两端空白，再执行业务方法。切面只作用于显式声明的目标 |
 | [`listener_note`](../core/events.md) | 装配时注册优先级为 10 的 `Handle`。每次发布一个新的 `*Event`，成功后从 `Characters` 读取码点数 |
 
-`hf make` 会更新装配和所需的方法包装。手动修改声明后，运行 `hf generate .` 更新 `wired/` 和 `zz_hyperf_weave.gen.go`，不要手改这些生成文件。
+`hf make` 会更新装配和所需的方法包装。手动修改声明后，运行 `hf generate .` 更新 `wired/` 和 `zz_hyperf_weave.gen.go`，不要手改这些生成文件。升级后若工具无法识别已有的包装文件，请先[备份并重新生成](../core/aspect.md#升级后重新生成包装文件)。
 
 如果从项目外调用生成器，把项目目录写在名称后面，如 `hf make middleware note demo`。名称以小写英文字母开头，其余位置可用小写字母、数字和下划线，总长不超过 63 个字符。避开 Go 关键字和项目保留名。不同类型可以同名，已有目录不会被覆盖。
 

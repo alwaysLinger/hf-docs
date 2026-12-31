@@ -176,7 +176,7 @@ type Rule[In any, Out any] struct
 
 `github.com/hyperf/hf/weaving` · [源码](https://github.com/hyperf/hf/tree/main/weaving)
 
-`//hyperf:weave` 为私有方法生成带切面的公开包装方法。`Generate(dir, true)` 只检查本地包，包装文件缺失或过期时返回错误。`Generate(dir, false)` 在类型检查通过后更新 `zz_hyperf_weave.gen.go`。没有可包装的目标时会报错，不会自动删除遗留文件。
+`//hyperf:weave` 为私有方法生成带切面的公开包装方法。`Generate(dir, true)` 只检查本地包，包装文件缺失或过期时返回错误。`Generate(dir, false)` 在类型检查通过后更新 `zz_hyperf_weave.gen.go`。没有可包装的目标时会报错，不会自动删除遗留文件。生成器会拒绝覆盖无法识别的文件。升级时请先[核对并备份原件](../../core/aspect.md#升级后重新生成包装文件)。
 
 `Inspect` 需要同一构建环境下 `go list` 给出的当前包 `GoFiles` 文件名列表。它在内存中核对拟生成的包装，`Bindings` 按执行顺序记录目标、切面、优先级和私有方法的位置。`State` 为 `none` 表示没有声明或产物，`current` 表示一致，`missing` 表示缺失，`stale` 表示内容过期或文件未参与本次构建，`orphan` 表示只剩产物。
 
