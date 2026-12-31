@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`resource`](#resource) · [`view`](#view) · [`viewengine`](#viewengine) · [`openapi`](#openapi) · [`swagger`](#swagger) · [`graphql`](#graphql) · [`httpclient`](#httpclient)
+[`resource`](#resource) · [`view`](#view) · [`view/blade`](#viewblade) · [`openapi`](#openapi) · [`graphql`](#graphql) · [`httpclient`](#httpclient)
 
 ## resource
 
@@ -57,37 +57,23 @@ type Renderer struct
     func (*Renderer).Render(name string, data any) (string, error)
 ~~~
 
-## viewengine
+## view/blade
 
-`github.com/hyperf/hf/viewengine` · [源码](https://github.com/hyperf/hf/tree/main/viewengine)
+`github.com/hyperf/hf/view/blade` · [源码](https://github.com/hyperf/hf/tree/main/view/blade)
 
-`Blade` 把受支持的 Blade 语法转换成 [view](#view) 模板。可使用简单变量输出、布尔条件和具名包含。例如 `{{ $name }}` 对应数据中的 `name` 键，小写键可用 map 传入。模板必须来自可信代码。遇到无法转换的表达式需手工迁移，渲染时不会运行 PHP。
+用 `blade.New(files)` 将可信 Blade 模板转换为 [`*view.Renderer`](#view)。支持简单变量输出、布尔条件和具名包含。例如 `@include('part.user')` 引用模板集合中的 `part.user`，其中的 `{{ $name }}` 读取数据中的 `name` 键。小写键可用 map 传入。渲染时仍按 HTML 上下文转义。
+
+转换器不执行 PHP。原始输出 `{!! $raw !!}` 等不支持的语法会让 `New` 返回错误，需要手工迁移。上线前用实际入口模板试渲染，检查是否遗漏子模板。
 
 ~~~text
-func Blade(files map[string]string) (*view.Renderer, error)
+func New(files map[string]string) (*view.Renderer, error)
 ~~~
 
 ## openapi
 
 `github.com/hyperf/hf/openapi` · [源码](https://github.com/hyperf/hf/tree/main/openapi)
 
-用 `openapi.Generate(service, version, ops...)` 从操作清单生成 OpenAPI 3.0.3 JSON。服务名和版本不能留空。生成器只校验和输出 `Service` 与服务名完全匹配的操作，没有匹配项时返回错误。发布前要[核对路由和 OpenAPI 文档](../../web/routing.md#核对路由和-openapi-文档)。
-
-当前主线的所有随附运行时都包含此包。三个类型都是 [`swagger`](#swagger) 中同名类型的别名，可将已有的 `[]swagger.Operation` 直接展开传给 `openapi.Generate`。字段和校验规则见下节。
-
-~~~text
-func Generate(service string, version string, ops ...Operation) ([]byte, error)
-
-type Operation = swagger.Operation
-type Response = swagger.Response
-type Schema = swagger.Schema
-~~~
-
-## swagger
-
-`github.com/hyperf/hf/swagger` · [源码](https://github.com/hyperf/hf/tree/main/swagger)
-
-已有代码可继续使用 `swagger.Generate`。它与 [`openapi.Generate`](#openapi) 使用同一套校验规则。调用方显式提供服务名、版本和操作清单，生成器不会自动扫描应用。
+用 `openapi.Generate(service, version, ops...)` 从显式提供的操作清单生成 OpenAPI 3.0.3 JSON。生成器不会自动扫描路由。服务名和版本不能留空。生成器只校验和输出 `Service` 与服务名完全匹配的操作，没有匹配项时返回错误。
 
 同一服务内，每项操作需要唯一的非空 `ID`、带前导斜杠的路径和至少一个响应。方法与路径的组合不能重复。路径参数独占一段且不能重名。`/orders/{id}` 与 `/orders/{number}` 形状相同，不能当作两条不同路径。每个响应都要有非空说明，状态码范围为 100 至 599。HEAD、1xx、204 和 304 响应不能声明 JSON 正文。
 

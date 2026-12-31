@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`collection`](#collection) · [`stringable`](#stringable) · [`carbon`](#carbon) · [`translation`](#translation) · [`constants`](#constants) · [`serializer`](#serializer) · [`snowflake`](#snowflake) · [`rpn`](#rpn)
+[`collection`](#collection) · [`stringable`](#stringable) · [`carbon`](#carbon) · [`translation`](#translation) · [`constants`](#constants) · [`codec/json`](#codecjson) · [`snowflake`](#snowflake) · [`rpn`](#rpn)
 
 ## collection
 
@@ -98,11 +98,13 @@ type Registry[T comparable] struct
     func (*Registry[T]).Lookup(code T) (string, bool)
 ~~~
 
-## serializer
+## codec/json
 
-`github.com/hyperf/hf/serializer` · [源码](https://github.com/hyperf/hf/tree/main/serializer)
+`github.com/hyperf/hf/codec/json` · [源码](https://github.com/hyperf/hf/tree/main/codec/json)
 
-`Encode` 使用 `json.Marshal`。`Decode[T]` 一次只接受一个 JSON 值，遇到非法 UTF-8、结构体未知字段或多余文档时返回 `T` 的零值和错误。动态字段中的数字保留为 `json.Number`，字段名匹配和重复键沿用 `encoding/json` 的规则。要区分 `null` 和数字 `0`，使用 `Decode[*int]`，前者得到空指针，后者得到指向零值的指针。
+包名为 `json`。用 `json.Encode(value)` 得到 JSON 字节串，编码规则与标准库 `encoding/json` 的 `Marshal` 相同。用 `json.Decode[T](data)` 读取一个完整的 JSON 值。输入含非法 UTF-8、对象中有目标结构体不认识的字段，或值后还有非空白内容时，解码会失败。失败时返回 `T` 的零值和错误。字段名匹配和重复键处理沿用标准库规则。
+
+解码到 `any` 时，数字保留为标准库的 `json.Number`。同一文件需要两个包时，保留标准库的 `json` 名称，给 HF 包取别名 `hfjson`，见[缓存商品编号的示例](../../data/cache.md#缓存-json-时保留大整数)。要区分 `null` 和数字 `0`，用 `hfjson.Decode[*int]`，前者得到空指针，后者得到指向零值的指针。
 
 ~~~text
 func Decode[T any](data []byte) (T, error)

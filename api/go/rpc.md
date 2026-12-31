@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`rpc`](#rpc) · [`protocol`](#protocol) · [`grpc`](#grpc)
+[`rpc`](#rpc) · [`rpc/wire`](#rpcwire) · [`grpc`](#grpc)
 
 ## rpc
 
@@ -131,13 +131,13 @@ type HTTPError int
     func (HTTPError).Error() string
 ~~~
 
-## protocol
+## rpc/wire
 
-`github.com/hyperf/hf/protocol` · [源码](https://github.com/hyperf/hf/tree/main/protocol)
+`github.com/hyperf/hf/rpc/wire` · [源码](https://github.com/hyperf/hf/tree/main/rpc/wire)
 
 顺序 TCP 使用 `Write` 和 `Read`，在原始数据前加 4 字节大端长度。数据长度为 1 字节至 2 MiB，越界返回 `ErrFrame`。多路复用使用 `WritePacket` 和 `ReadPacket`，帧内前 4 字节放通道 ID，因此正文最多 `MaxFrame-4` 字节。帧函数不解析 JSON。
 
-`NewMux(conn, limit)` 接管一条连接，`limit` 是正数。`Call` 用不同通道并发等待响应，迟到的结果不会交给后续调用。`Ping` 独占通道 0，期望收到 `pong`。达到并发上限或已有心跳在等待时，再申请相应通道会得到 `ErrBusy`。
+`wire.NewMux(conn, limit)` 需要非空连接和正数并发上限。成功后由 `Mux` 接管连接，创建失败时仍由调用方关闭连接。`Call` 用不同通道并发等待响应，迟到的结果不会交给后续调用。`Ping` 独占通道 0，期望收到 `pong`。达到并发上限或已有心跳在等待时，再申请相应通道会得到 `ErrBusy`。
 
 连接读写失败时，所有在途请求都会失败。调用方负责重新建连和判断能否重发。`Close` 关闭底层连接，可重复调用。参见[从 Go 调用 PHP 服务](../../services/rpc.md#go-调用-php-hyperf-服务)。
 

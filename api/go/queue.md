@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`queue`](#queue) · [`queue/reliable`](#queuereliable) · [`queue/outbox`](#queueoutbox) · [`async`](#async)
+[`queue`](#queue) · [`queue/redisjob`](#queueredisjob) · [`queue/outbox`](#queueoutbox) · [`async`](#async)
 
 ## queue
 
@@ -81,11 +81,13 @@ type Worker struct
     func (*Worker).Run(ctx context.Context, d Driver) error
 ~~~
 
-## queue/reliable
+## queue/redisjob
 
-`github.com/hyperf/hf/queue/reliable` · [源码](https://github.com/hyperf/hf/tree/main/queue/reliable)
+`github.com/hyperf/hf/queue/redisjob` · [源码](https://github.com/hyperf/hf/tree/main/queue/redisjob)
 
-需要跨进程恢复延迟任务时，`New` 用 Redis 保存任务正文和执行状态，消息代理只传递票据。为每个逻辑订阅者分配专用前缀和投递目标。纯生产者可同时省略 `Driver` 和 `Handler`。时间配置用整毫秒，满足 `0 < Timeout < Lease <= Retention`。超时需处理器配合，租约失效后提交结果会得到 `ErrLeaseLost`。
+需要在进程重启后继续执行延迟任务时，用 `redisjob.New(cfg)` 创建队列。`Config.Redis` 指定保存任务正文和执行状态的 Redis 客户端。`Config.Driver` 指定传递票据的驱动，可单独选择 [Redis Streams](brokers.md#queueredisstream) 或其他支持的驱动。为每个逻辑订阅者分配专用前缀和投递目标。
+
+只登记任务的生产者可同时省略 `Driver` 和 `Handler`。负责投递和消费的进程需要同时配置两者。队列借用客户端和驱动，关闭资源由调用方负责。时间配置用整毫秒，满足 `0 < Timeout < Lease <= Retention`。超时需处理器配合，租约失效后提交结果会得到 `ErrLeaseLost`。
 
 | 操作 | 返回值与边界 |
 | --- | --- |
