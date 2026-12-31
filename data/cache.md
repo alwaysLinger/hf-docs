@@ -2,11 +2,13 @@
 
 [开发手册](../README.md) · [数据库与事务](database.md) · [ORM 模型](orm.md) · [数据库迁移](migrations.md)
 
-只有一个进程需要缓存商品标题时，直接用 [`cache.Local`](#进程内-lru-缓存)。多个实例要共享数据、合并同一键的并发查询，或为独立任务申请短期租约时，用基于 Redis 的 `cache.Store`。两者都存取字节串。
+只有一个进程需要缓存商品标题时，直接用 [`*lru.Cache`](#进程内-lru-缓存)。多个实例要共享数据、合并同一键的并发查询，或为独立任务申请短期租约时，用基于 Redis 的 `cache.Store`。两者都存取字节串。
 
 设计缓存键时先想清楚谁能看到这份数据。比如同一商品在不同语言下有不同标题，键里就要包含语言。还要确定旧标题最多可保留多久，以及谁在商品改名后[删除旧缓存](#在事务提交后删除旧值)。
 
 ## 进程内 LRU 缓存
+
+[`cache/lru`](../api/go/cache.md#cachelru) 只依赖 Go 标准库。使用主线 CLI [创建最小离线应用](../quick-start/install.md#检查环境)后，可直接导入这个包，无需加 `--with cache`。已有项目先运行 `GOWORK=off go doc github.com/hyperf/hf/cache/lru.New`，若找不到包，按[迁移说明](../api/go/README.md#迁移已更名的包)更新应用依赖。
 
 下面的程序最多缓存 2,000 个商品标题，有效期从最后一次写入算起，持续 7 天。在已引入 HF 的 Go 模块中保存为 `cmd/localcache/main.go`，运行 `go run ./cmd/localcache`，无需启动 Redis。
 
@@ -17,11 +19,11 @@ import (
     "fmt"
     "time"
 
-    "github.com/hyperf/hf/cache"
+    "github.com/hyperf/hf/cache/lru"
 )
 
 func main() {
-    titles, err := cache.NewLocal(2000, 7*24*time.Hour)
+    titles, err := lru.New(2000, 7*24*time.Hour)
     if err != nil {
         panic(err)
     }
@@ -172,7 +174,7 @@ import (
     "fmt"
 
     "github.com/hyperf/hf/cache"
-    "github.com/hyperf/hf/data/transaction"
+    "github.com/hyperf/hf/database/transaction"
 )
 
 //hyperf:command products rename

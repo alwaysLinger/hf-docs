@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`queue`](#queue) · [`queue/redisjob`](#queueredisjob) · [`queue/outbox`](#queueoutbox) · [`async`](#async)
+[`queue`](#queue) · [`queue/redisjob`](#queueredisjob) · [`queue/outbox`](#queueoutbox) · [`interop/orderqueue`](#interoporderqueue)
 
 ## queue
 
@@ -205,11 +205,13 @@ type Store struct
     func (Store).Wrap(fn Handler) queue.Handler
 ~~~
 
-## async
+## interop/orderqueue
 
-`github.com/hyperf/hf/async` · [源码](https://github.com/hyperf/hf/tree/main/async)
+`github.com/hyperf/hf/interop/orderqueue` · [源码](https://github.com/hyperf/hf/tree/main/interop/orderqueue)
 
-这个订单互通示例只接受 `order.changed` v1 的完整快照，依赖固定的订单表和 Redis 键前缀。原生 PHP 序列化任务须使用独立通道。一般业务可参考[异步队列](../../services/queue.md)。
+这个包只在完整模块中提供，用于与 PHP Hyperf 互通订单。它只接受 `order.changed` v1 的十字段完整快照，依赖固定的订单表和 Redis 键前缀 `m4:{orders}:`。原生 PHP 序列化任务须使用独立通道。一般业务使用[异步队列](../../services/queue.md)，需要与业务写入同时记录待投递消息时，使用 [`queue/outbox`](#queueoutbox)。
+
+由调用方为 `Queue.DB` 和 `Queue.R` 提供连接池及 Redis 客户端，使用后负责关闭。导入此包不会注册 MySQL 驱动。运行本地互通示例时，可用 [`orderstore.Open` 和 `orderstore.Cache`](database.md#interoporderstore) 连接专用实例。
 
 `Decode` 校验事件字段，例如订单 42 第 3 版的 `event_id` 必须为 `order:42:3`。`Token` 生成投递标识。`Relay` 从发件表投递，常规调用跳过已发布项，`repair` 可补发尚未登记回执的事件。`Apply` 在同一事务中核对原始数据、登记回执并更新投影。重复事件返回 `duplicate`，旧版本返回 `stale`，都不会覆盖较新的投影。
 

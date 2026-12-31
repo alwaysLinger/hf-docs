@@ -12,7 +12,7 @@
 
 `Find` 默认对已删除的行返回 `sql.ErrNoRows`，`List` 在排序、分页前排除已删除行。可见行逐条触发 `Retrieved`。`WithDeleted` 返回扩大读取范围的副本，不能借此直接更新已删除的行。
 
-写操作要求传入 [`*transaction.Scope`](database.md#datatransaction)。每次写入使用独立保存点，锁定、写入和回读共用同一次解析得到的主键。`Options.On` 同步接收事件，返回错误可否决操作。仅在写入前的回调中修改非主键字段。写后事件中的值只在回调期间供读取，若需保留切片、指针等引用的数据，请自行复制。
+写操作要求传入 [`*transaction.Scope`](database.md#databasetransaction)。每次写入使用独立保存点，锁定、写入和回读共用同一次解析得到的主键。`Options.On` 同步接收事件，返回错误可否决操作。仅在写入前的回调中修改非主键字段。写后事件中的值只在回调期间供读取，若需保留切片、指针等引用的数据，请自行复制。
 
 | 操作 | 同步事件与写入行为 |
 | --- | --- |
@@ -64,15 +64,15 @@ func New[T any, K comparable](repo database.Repository[T], opt Options[T, K]) (M
 type Event string
 
 type Model[T any, K comparable] struct
-    func (Model[T, K]).Create(ctx context.Context, tx *data/transaction.Scope, v T) error
-    func (Model[T, K]).Delete(ctx context.Context, tx *data/transaction.Scope, id K) error
+    func (Model[T, K]).Create(ctx context.Context, tx *database/transaction.Scope, v T) error
+    func (Model[T, K]).Delete(ctx context.Context, tx *database/transaction.Scope, id K) error
     func (Model[T, K]).Dirty(original T, current T) ([]string, error)
     func (Model[T, K]).Find(ctx context.Context, db database.Executor, id K) (T, error)
     func (Model[T, K]).List(ctx context.Context, db database.Executor, q database.Query) ([]T, error)
-    func (Model[T, K]).Restore(ctx context.Context, tx *data/transaction.Scope, id K) error
+    func (Model[T, K]).Restore(ctx context.Context, tx *database/transaction.Scope, id K) error
     func (Model[T, K]).Track(original T, clone func(T) T) (*Tracked[T], error)
-    func (Model[T, K]).Update(ctx context.Context, tx *data/transaction.Scope, v T) error
-    func (Model[T, K]).UpdateDirty(ctx context.Context, tx *data/transaction.Scope, original T, current T) error
+    func (Model[T, K]).Update(ctx context.Context, tx *database/transaction.Scope, v T) error
+    func (Model[T, K]).UpdateDirty(ctx context.Context, tx *database/transaction.Scope, original T, current T) error
     func (Model[T, K]).WithDeleted() Model[T, K]
 
 type Options[T any, K comparable] struct
@@ -102,8 +102,8 @@ type Tracked[T any] struct
     func (*Tracked[T]).IsDirty(columns ...string) bool
     func (*Tracked[T]).Original() T
     func (*Tracked[T]).Replace(next T) error
-    func (*Tracked[T]).Save(ctx context.Context, tx *data/transaction.Scope) error
-    func (*Tracked[T]).SaveExcept(ctx context.Context, tx *data/transaction.Scope, keep func(*T, T)) error
+    func (*Tracked[T]).Save(ctx context.Context, tx *database/transaction.Scope) error
+    func (*Tracked[T]).SaveExcept(ctx context.Context, tx *database/transaction.Scope, keep func(*T, T)) error
     func (*Tracked[T]).SyncChanges(columns ...string)
     func (*Tracked[T]).SyncOriginal()
     func (*Tracked[T]).WasChanged(columns ...string) bool
@@ -134,7 +134,7 @@ type RelationKey interface{~string | ~int | ~int8 | ~int16 | ~int32 | ~int64 | ~
 
 `Projector` 根据模型变更维护搜索索引。提供实现 `Bulk` 的 `Engine` 和目标 `Index`。同一 ID 的 `Version` 从正整数开始递增，删除和恢复也要增加版本。删除时将 `Deleted` 设为真，写入带版本的删除标记，防止晚到的旧消息恢复数据。`hf_deleted` 是保留字段。
 
-`Apply` 立即批量写入，已过期的版本冲突可忽略。其余单项失败可用 `errors.As` 取出 `*Failed` 查看 `Items`，`Failed.Error()` 只报告失败数量，`Unwrap` 返回 `elasticsearch.ErrPartial`，可用 `errors.Is` 匹配。`AfterCommit` 在[事务作用域](database.md#datatransaction)中登记时就序列化字段，等数据库提交成功才投递。投递失败不会回滚已提交的 SQL，需要可靠重投时应另行保存变更。
+`Apply` 立即批量写入，已过期的版本冲突可忽略。其余单项失败可用 `errors.As` 取出 `*Failed` 查看 `Items`，`Failed.Error()` 只报告失败数量，`Unwrap` 返回 `elasticsearch.ErrPartial`，可用 `errors.Is` 匹配。`AfterCommit` 在[事务作用域](database.md#databasetransaction)中登记时就序列化字段，等数据库提交成功才投递。投递失败不会回滚已提交的 SQL，需要可靠重投时应另行保存变更。
 
 `Search` 要求引擎支持查询，会在传入的查询子句上增加过滤条件，排除逻辑删除的文档。`Rebuild` 还要求引擎支持建索引、刷新和切换别名。暂停写入后提供包含删除标记的完整快照，`Index` 作为别名，旧、新物理索引名须与别名互异。切换回执丢失时先核对别名指向，失败不会自动清理索引。
 
@@ -155,7 +155,7 @@ type Failed struct
 type Projector struct
     field Projector.Engine Engine
     field Projector.Index string
-    func (Projector).AfterCommit(s *data/transaction.Scope, changes ...Change) error
+    func (Projector).AfterCommit(s *database/transaction.Scope, changes ...Change) error
     func (Projector).Apply(ctx context.Context, changes ...Change) error
     func (Projector).Rebuild(ctx context.Context, old string, next string, mapping encoding/json.RawMessage, changes []Change) error
     func (Projector).Search(ctx context.Context, query encoding/json.RawMessage, size int) ([]elasticsearch.Hit, error)

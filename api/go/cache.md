@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`components/redis`](#componentsredis) · [`cache`](#cache) · [`modelcache`](#modelcache) · [`counter`](#counter) · [`filesystem`](#filesystem)
+[`components/redis`](#componentsredis) · [`cache`](#cache) · [`cache/lru`](#cachelru) · [`modelcache`](#modelcache) · [`counter`](#counter) · [`filesystem`](#filesystem)
 
 ## components/redis
 
@@ -55,7 +55,7 @@ type Options struct
 
 `github.com/hyperf/hf/cache` · [源码](https://github.com/hyperf/hf/tree/main/cache)
 
-只在单个进程内复用数据，选 `NewLocal(capacity, ttl)`，容量和有效期都必须为正。这个[本地 LRU 缓存](../../data/cache.md#进程内-lru-缓存)可并发使用。`Set` 保存副本并重置有效期，`Get` 返回副本并更新使用顺序，命中不会续期。空值也能命中，应检查布尔返回值。容量满时先淘汰已过期的条目，再淘汰最久未使用的条目。
+只在单个进程内复用数据时，选用 [`cache/lru`](#cachelru)。随附运行时要使用 Redis 缓存，创建项目时选择 `--with cache` 或 `--preset service`。
 
 跨进程共享缓存时，用 `New(client, namespace)` 创建 `Store`。应用负责关闭传入的同步 Redis 客户端，不能传入管道。命名空间限 1～64 个英文字母、数字、下划线或连字符。键不能为空，写入和租约的有效期至少为 1 毫秒。
 
@@ -74,12 +74,6 @@ var ErrBusy error
 var ErrLost error
 
 func New(client github.com/redis/go-redis/v9.Cmdable, namespace string) (*Store, error)
-func NewLocal(capacity int, ttl time.Duration) (*Local, error)
-
-type Local struct
-    func (*Local).Delete(key string)
-    func (*Local).Get(key string) ([]byte, bool)
-    func (*Local).Set(key string, value []byte)
 
 type Lock struct
     func (*Lock).Release(ctx context.Context) error
@@ -95,6 +89,23 @@ type Store struct
     func (*Store).Set(ctx context.Context, key string, value []byte, ttl time.Duration) error
 ~~~
 
+## cache/lru
+
+`github.com/hyperf/hf/cache/lru` · [源码](https://github.com/hyperf/hf/tree/main/cache/lru)
+
+用 `lru.New(capacity, ttl)` 创建[进程内缓存](../../data/cache.md#进程内-lru-缓存)。容量按条目数计算，容量和有效期都必须为正。此包只依赖标准库，主线的最小随附运行时已包含它。
+
+多个 goroutine 可以共享同一个 `*lru.Cache`。`Set` 保存副本并重置有效期，`Get` 返回副本并更新使用顺序，命中不会续期。空值也能命中，应检查布尔返回值。缓存已满时写入新键，优先回收过期条目，否则淘汰最久未使用的条目。
+
+~~~text
+func New(capacity int, ttl time.Duration) (*Cache, error)
+
+type Cache struct
+    func (*Cache).Delete(key string)
+    func (*Cache).Get(key string) ([]byte, bool)
+    func (*Cache).Set(key string, value []byte)
+~~~
+
 ## modelcache
 
 `github.com/hyperf/hf/modelcache` · [源码](https://github.com/hyperf/hf/tree/main/modelcache)
@@ -106,7 +117,7 @@ type Store struct
 如果进程可能在提交数据库后、删除缓存前退出，使用[持久化失效补偿](../../data/cache.md#持久化失效补偿)。
 
 1. `NewInvalidations` 默认用 MySQL，`NewInvalidationsFor` 还支持 PostgreSQL。每个缓存命名空间使用独立的表，传入可重复执行的删除函数。`Migration` 返回建表计划，不自动执行，也不自动删表回退。
-2. 每笔修改都在[同一事务](database.md#datatransaction)内用 `Enqueue` 写入与读取时相同的缓存键，长度为 1～512 字节。错误须返回给外层事务。提交成功后立即尝试删除缓存。
+2. 每笔修改都在[同一事务](database.md#databasetransaction)内用 `Enqueue` 写入与读取时相同的缓存键，长度为 1～512 字节。错误须返回给外层事务。提交成功后立即尝试删除缓存。
 3. 使用 `WithInvalidations` 返回的新模型读取，保留原模型的读入口仍会绕过补偿检查。会话与补偿表必须共享同一个主库连接池。有待处理记录时直接读主库。
 4. `Replay` 每批处理 1～1000 条，遇到单条失败会继续处理其他记录。返回本次成功确认的记录数及合并后的错误。并发执行或崩溃恢复可能重复调用删除函数。
 
@@ -121,7 +132,7 @@ func New[T any, K comparable](store *cache.Store, ttl time.Duration, identify fu
 
 type Invalidations struct
     func (*Invalidations).CacheKeyIndexMigration(version uint64, schema string) (database.Migration, error)
-    func (*Invalidations).Enqueue(ctx context.Context, tx *data/transaction.Scope, key string) error
+    func (*Invalidations).Enqueue(ctx context.Context, tx *database/transaction.Scope, key string) error
     func (*Invalidations).Migration(version uint64) database.Migration
     func (*Invalidations).Replay(ctx context.Context, limit int) (int, error)
 

@@ -22,7 +22,7 @@ import (
     "time"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/data/transaction"
+    "github.com/hyperf/hf/database/transaction"
     "github.com/hyperf/hf/orm"
 )
 
@@ -94,7 +94,7 @@ import (
     "database/sql"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/data/transaction"
+    "github.com/hyperf/hf/database/transaction"
 )
 
 func renameProduct(ctx context.Context, db *sql.DB, before models.Product, title string) transaction.Outcome {
@@ -252,7 +252,7 @@ import (
     "database/sql"
 
     "example.com/inventory/models"
-    "github.com/hyperf/hf/data/transaction"
+    "github.com/hyperf/hf/database/transaction"
     "github.com/hyperf/hf/hftest/factory"
 )
 
