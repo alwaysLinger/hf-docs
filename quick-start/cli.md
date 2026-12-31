@@ -26,9 +26,9 @@
 | [从源码运行](#从源码运行应用) | `hf run COMMAND [ARG...]`、`hf serve [地址]` |
 | [保存后自动重启](#开发时自动重启) | `hf dev`、`hf dev --with 'jobs run'` |
 | [生成切面和同步快照](#编译期切面的文件操作) | `hf aop gen`、`hf aop sync`、`hf aop clean` |
-| [检查生成包装和编译期绑定](../core/aop.md#检查切面与包装文件) | `hf aop check [--strict] [--json] [PACKAGE]` |
-| [查看编译期切面详情](../core/aop-examples.md) | `hf aop explain`、`hf aop usages`、`hf aop preview` |
-| 运行、测试或构建使用 `aop`、`//hyperf:before` 或 `//hyperf:aspect` 的应用 | `hf go run`、`hf go test`、`hf go build` |
+| [检查生成包装和编译期绑定](../core/aop.md#142-hf-aop-check-静态检查与-json-输出) | `hf aop check [--strict] [--json] [PACKAGE]` |
+| [查看编译期切面详情](../core/aop.md#141-常用-cli-命令) | `hf aop explain`、`hf aop usages`、`hf aop preview` |
+| 运行、测试或构建使用 `aop` 或 `//hyperf:annotation` 的应用 | `hf test`、`hf go run`、`hf go build` |
 | [构建或替换旧产物](#覆盖构建) | `hf build [--force] [--json] [DIR]` |
 | [查部署包的版本和路由](#部署环境的只读查询) | `./dist/app version [--json]`、`./dist/app --version [--json]`、`./dist/app describe routes --json` |
 
@@ -104,16 +104,16 @@ hf run order_show hello
 
 ## 编译期切面的文件操作
 
-以[迁移后的 Reader](../core/aop-migration.md) 为例，第一条命令预览将要生成的文件，去掉 `--dry-run` 才会创建切面源码。后三条命令分别用于写入、检查和删除注释快照，按需选择。
+以[迁移后的 Reader](../core/aop-migration.md) 为例，第一条命令预览将要生成的文件，去掉 `--dry-run` 才会创建切面源码（`--style` 可选 `struct` 或 `func`）。后三条命令分别用于写入、检查和删除注释快照，按需选择。
 
 ~~~sh
-hf aop gen --kind around --name Audit --dry-run ./modules/catalog Reader.ReadOne
+hf aop gen --style struct --name Audit --dry-run ./modules/catalog Reader.ReadOne
 hf aop sync ./modules/catalog
 hf aop sync --check ./modules/catalog
 hf aop clean ./modules/catalog
 ~~~
 
-`gen` 默认选择当前包。`sync` 和 `clean` 默认选择 `./...`，可传包路径缩小范围。编译参数 `--aop-annotate` 紧跟 `hf go build`、`hf go run` 或 `hf go test`，会在构建前同步整个 `./...`。普通构建无需快照。
+`gen` 默认选择当前包。`sync` 和 `clean` 默认选择 `./...`，可传包路径缩小范围。`hf test` 是 `hf go test` 的快捷别名。编译参数 `--aop-annotate` 紧跟 `hf go build`、`hf go run` 或 `hf go test`，会在构建前同步整个 `./...`。普通构建无需快照。
 
 ## 查看命令与装配
 

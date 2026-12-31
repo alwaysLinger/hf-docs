@@ -29,7 +29,7 @@
 | 调度和投递 | 进程内任务用 `task`，跨进程投递看 [`queue`](queue.md#queue)，定时触发用 `schedule` | [`queue/redisjob`](queue.md#queueredisjob) 用 Redis 保存任务状态，投递票据时需另选驱动。 |
 | 与 PHP Hyperf 互通订单 | [`interop/orderstore`](database.md#interoporderstore) 读写订单，[`interop/orderqueue`](queue.md#interoporderqueue) 投递订单快照 | 仅供本地互通实验。两个示例包都需要完整模块。 |
 | 按名称调用扩展函数 | [`macro.Registry`](context.md#macro) 在运行时注册和查找函数 | 每个注册表单独保存扩展，共享时传递同一个指针。 |
-| 为方法增加切面 | `aspect.Bind` 直接返回可调用的方法，`aop.Bind` 是编译期标记 | [核对构建方式](../../core/aop.md)，避免漏掉织入步骤。 |
+| 为方法增加切面 | `aspect.Bind` 直接返回可调用的方法，`aop.Weave` 是编译期标记 | [核对构建方式](../../core/aop.md)，避免漏掉织入步骤。 |
 
 主线 CLI 的随附运行时默认包含 `codec/json`、`macro`、`view/blade`、`rpc/wire`、`openapi`、`httpserver`、`database/transaction`、`poolguard/mysqlsession`、`cache/lru`、`config/provider`、`elasticsearch` 和 `elasticsearch/projection`。选择 `--with redis`、`--with cache`、`--with queue`、`--with schedule` 或 `--preset service` 时，运行时还包括 `counter`。其中后三种选项启用队列，并提供 `queue/redisjob`。
 
@@ -76,7 +76,7 @@
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF 4d4e7bf 的公开声明](https://github.com/hyperf/hf/blob/4d4e7bf8b71a87341ab1fd77d39beb5b065f72fe/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 5944959 的公开声明](https://github.com/hyperf/hf/blob/59449596ff3f2f7f61d7cdbf902323324b128b5e/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
@@ -109,6 +109,8 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | 包 | 主要用途 | 参考页 |
 | --- | --- | --- |
 | [`aop`](aop.md#aop) | 绑定目标、传递注解与控制调用 | 切面与代码生成 |
+| [`aop/aoptest`](aop.md#aopaoptest) | 脱离织入独立单测切面 | 切面与代码生成 |
+| [`aop/runtime`](aop.md#aopruntime) | 编译期织入生成的运行时帧与槽位 | 切面与代码生成 |
 | [`aspect`](aop.md#aspect) | 组合强类型切面与调用链 | 切面与代码生成 |
 | [`cache`](cache.md#cache) | Redis 缓存读写、提前刷新与租约 | 缓存与存储 |
 | [`cache/lru`](cache.md#cachelru) | 进程内字节缓存、过期与淘汰 | 缓存与存储 |

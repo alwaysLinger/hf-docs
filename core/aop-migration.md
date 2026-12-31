@@ -1,10 +1,10 @@
-# 从 weave 迁移到编译期 AOP
+# 从 `weave` 或旧版迁移到新版编译期 AOP
 
-[开发手册](../README.md) · [原有 Reader 示例](aop.md) · [编译期 AOP 手册](aop-examples.md)
+[开发手册](../README.md) · [原有 Reader 示例](aspect.md) · [编译期 AOP 手册](aop.md)
 
-本例将 [`Reader` 的生成式包装](aop.md#为一组方法添加审计)改为编译期织入。调用方仍使用 `Reader.ReadThrough`、`Reader.ReadOne` 和 `catalog read`。
+本例将 [`Reader` 的生成式包装](aspect.md#为一组方法添加审计)改为编译期织入。调用方仍使用 `Reader.ReadThrough`、`Reader.ReadOne` 和 `catalog read`。如果你原本已经在使用旧版编译期 AOP（`Bind`/`Before`/`Around`），可直接跳到文末的[从旧版编译期 AOP 升级](#从旧版编译期-aop-升级)。
 
-迁移前先检查两点。编译期 AOP 的每一层只能调用一次下游。依赖多次调用 `next` 的重试逻辑应保留原方案。本地、CI 和发布环境还要能运行相同版本的 `hf`，因为迁移后必须通过它执行测试和构建。
+迁移前只需确认一点：本地、CI 和发布环境都能运行相同版本的 `hf`，因为迁移后测试和构建必须通过 `hf test` / `hf go` / `hf build` 执行。新版编译期 AOP 支持串行重试，原本依赖多次调用 `next` 的逻辑也可以直接迁入。
 
 ## 固定公开行为
 
@@ -41,8 +41,8 @@ go run . catalog read 42
 | 位置 | 迁移后的写法 |
 | --- | --- |
 | 公开入口 | 把两个私有实现改成同名公开方法，调用方直接进入织入后的方法 |
-| 审计 | 用 `p.Meta().Method` 获取方法名。用两个精确模式限定审计范围，以后新增的读取方法需显式加入 |
-| 守卫 | 按参数名绑定 `key`，返回错误即可阻断调用。守卫优先级为 10，外层审计为 100，因此拒绝访问也会记录日志 |
+| 审计 | 使用标准签名 `func(ctx context.Context, p aop.Point) error`，通过 `p.Meta().Method` 获取方法名；用 `aop.Weave` + `aop.Match` 限定范围 |
+| 守卫 | 使用 `aop.Arg[string](p, "key")` 读取参数，拒绝时直接返回错误不调用 `p.Proceed()`；用 `aop.WithRequireError()` 确保目标带错误返回，用 `aop.Require` 防止漏织入 |
 
 ~~~go
 package catalog
@@ -66,15 +66,24 @@ func audit(ctx context.Context, p aop.Point) error {
 	return p.Proceed()
 }
 
-func guard(key string) error {
-	if key == "private" {
+func guard(_ context.Context, p aop.Point) error {
+	if aop.Arg[string](p, "key") == "private" {
 		return errors.New("denied")
 	}
-	return nil
+	return p.Proceed()
 }
 
-var _ = aop.Bind(aop.Match("Reader.ReadOne", "Reader.ReadThrough"), aop.Around(audit, 100))
-var _ = aop.Require(aop.Bind((*Reader).ReadOne, aop.Before(guard, 10)))
+var _ = aop.Weave(
+	aop.Match("Reader.ReadOne", "Reader.ReadThrough"),
+	aop.WithAspect(aop.Func(audit)),
+	aop.WithPriority(100),
+)
+var _ = aop.Require(aop.Weave(
+	(*Reader).ReadOne,
+	aop.WithAspect(aop.Func(guard)),
+	aop.WithPriority(10),
+	aop.WithRequireError(),
+))
 
 func (r *Reader) ReadOne(_ context.Context, key string) (string, error) {
 	return "item:" + key, nil
@@ -93,9 +102,9 @@ func Read(ctx context.Context, args []string, reader *Reader) (string, error) {
 }
 ~~~
 
-如果原切面依赖实例状态，可在 `Point` 切面中通过 `aop.Receiver[*Reader](p)` 读取接收者，并检查第二个返回值。
+如果原切面依赖业务实例状态，在切面中直接调用 `aop.Receiver[*Reader](p)` 获取当前接收者（快路径下编译期校验接收者类型，不再返回第二个布尔值）。
 
-本例迁移了包内全部 `weave` 目标。此时运行 `hf aop check ./modules/catalog` 会报告 `orphan`，因为旧的 `modules/catalog/zz_hyperf_weave.gen.go` 还在。先核对文件头和版本差异，确认它只含旧包装后再移出项目，保留一份可回退的副本。若保留原文件，生成器会报告 `no //hyperf:weave targets`。
+本例迁移了包内全部 `weave` 目标。此时运行 `hf aop check ./modules/catalog` 会报告 `orphan`，因为旧的 `modules/catalog/zz_hyperf_weave.gen.go` 还在。核对文件头和版本差异，确认只含旧包装后再移出项目（保留一份可回退副本）。若保留原文件，生成器会报告 `no //hyperf:weave targets`。
 
 如果只迁移部分方法，保留其他目标和对应规则，调整匹配范围后重新生成包装。同一公开方法只能保留一套入口。
 
@@ -106,14 +115,45 @@ hf generate .
 hf check .
 hf aop check ./modules/catalog
 hf aop explain ./modules/catalog Reader.ReadOne
-hf go test -race -count=1 ./modules/catalog
+hf test -race -count=1 ./modules/catalog
 hf go run . catalog read 42
 hf build .
 ./dist/app catalog read 42
 ~~~
 
-`hf aop check` 应列出编译期绑定。`guard` 受 `Require` 保护，两个目标上的 `audit` 都是可选的，因此[严格检查](aop.md#检查切面与包装文件)会失败。再看 `explain` 是否依次列出 `audit` 和 `guard`。开发命令与发布产物都应输出 `item:42`，日志顺序与迁移前一致。再运行 `./dist/app catalog read private` 验证拒绝路径。命令应输出 `denied` 并以非零状态退出，两层审计日志仍然可见。
+`hf aop check` 会列出编译期绑定。`guard` 受 `Require` 保护，两个目标上的 `audit` 都是可选的，因此[严格检查](aop.md#142-hf-aop-check-静态检查与-json-输出)会提示未保护的 `audit`。再看 `explain` 是否依次列出 `100 audit` 与 `10 guard`。开发命令与发布产物都应输出 `item:42`，日志顺序与迁移前一致。运行 `./dist/app catalog read private` 验证拒绝路径，预期输出 `denied` 并以非零状态退出，两层审计日志仍然可见。
 
-将 CI 的测试入口改为 `hf go test ./...`。也可以单独执行 `go test -count=1 ./modules/catalog` 检查防漏保护。由于守卫的绑定使用了 `aop.Require`，预期会在包初始化时看到 `required binding was not woven`。没有这层保护，原生 Go 会跳过绑定。
+将 CI 的测试入口改为 `hf test -race -count=1 ./...`（等价于 `hf go test`）。也可以单独执行原生 `go test -count=1 ./modules/catalog` 检查防漏保护：由于 `guard` 使用了 `aop.Require`，包初始化时会报 `required weaving was not applied`。没有这层保护，原生 Go 会跳过绑定。
 
 需要回退时，恢复旧源码和包装文件，撤销为该目标新增的绑定，运行 `hf generate .` 并重跑原测试。若项目还有其他编译期绑定，继续用 `hf` 运行和发布。
+
+## 从旧版编译期 AOP 升级
+
+先用 `hf version` 和 `go list -f '{{.Dir}}' github.com/hyperf/hf/aop` 核对 CLI 与应用实际加载的运行时。升级全局 CLI 不会更新应用随附的框架源码，也不会改变 `go.mod` 的版本或 `replace`。把框架、工具链和旧声明放在同一轮迁移中。需要回退时一并恢复这三项。
+
+新版 CLI 在应用源码里识别到旧运行时的绑定标记时，会在检查或织入构建阶段提示 `legacy aop.Bind` 等错误，并指出文件和行号。若暂时无法迁移，请使用与旧运行时配套的 CLI。
+
+对使用 `Bind`、`Before`、`Around` 或 `Annotate` 的项目，先保留能观测切面效果的测试。例如原来会去除首尾空格的切面，测试必须用带空格的输入。这样即使应用启动成功，也能看出绑定是否真的执行。
+
+| 旧版写法 | 新版写法 |
+| --- | --- |
+| `aop.Bind(target, aop.Around(fn, 100))` | `aop.Weave(target, aop.WithAspect(aop.Func(fn)), aop.WithPriority(100))` |
+| `aop.BindWithContext(target, ...)` | `aop.Weave(target, ..., aop.WithRequireContext())` |
+| `aop.Before(fn)` / `//hyperf:before` / `//hyperf:aspect` | 统一为 `func(ctx context.Context, p aop.Point) error` + `aop.Weave` 或 `//hyperf:annotation` |
+| `aop.Annotate[A](hook)` + `.With(v)` / `.WithFunc` / `.WithMetaFunc` | `aop.OnAnnotation[A](aspect)` + `aop.WithAnnotation(v / fn)` |
+| `aop.Tag(v)` | `aop.WithAnnotation(v)`（未注册 `OnAnnotation` 即为纯元数据） |
+| `v, ok := aop.Arg[T](p, "k")` / `r, ok := aop.Receiver[T](p)` | `v := aop.Arg[T](p, "k")` / `r := aop.Receiver[T](p)`（不再返回 `ok`） |
+| `aop.SetArg(p, "k", v)` 返回 `error` | `aop.SetArg(p, "k", v)` 无返回值 |
+| `aop.Value[T](p)` / `aop.SetValue(p, v)` | 用 `v, ok := aop.Result[T](p)` 读取首项。`aop.SetValue(p, v)` 仍写首项，已无返回值 |
+| `aop.Return(p, v, err)` | 先调用 `aop.SetValue(p, v)`，再 `return err` |
+| `aop.SetResult(p, index, value)` | 保持下标在前、值在后，已无返回值 |
+| `hf aop gen --kind around` | `hf aop gen --style struct` 或 `--style func` |
+
+例如，目标返回两个整数和一个 `error`，`aop.SetResult(p, 1, 0)` 仍把第二个整数写为 0。迁移时移除对写入函数返回值的处理，业务错误由 `Process` 返回。
+
+迁移时还要核对两处行为变化。
+
+- **短路返回**　旧版在短路时未写齐业务结果会报 `ErrMissingResult`。新版未写的槽位保持零值，`aop.Result` 返回 `ok == false`。如果切面直接返回 `nil`，调用方可能收到零值和空错误。拒绝请求时应明确返回错误，正常短路时应写入要交付的结果，哪怕结果是 0。
+- **批量注解**　精确声明和批量声明命中同一个目标时，精确声明可覆盖同类型的批量注解。`Require` 保证织入，不能用来锁定注解的值。用 `hf aop explain` 核对目标，再通过真实请求验证限流、重试等参数。相同匹配层级的重复声明仍会报错。
+
+旧指令即使在 `//hyperf:` 后带空格或制表符也会报迁移错误。替换后用 `hf aop check --strict` 核对绑定，再用 `hf test` 验证切面实际执行。

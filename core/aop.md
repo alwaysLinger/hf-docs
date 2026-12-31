@@ -1,151 +1,123 @@
-# 面向切面编程
+# 编译期 AOP（`aop`）
 
-[开发手册](../README.md) · [依赖注入](di.md) · [调用上下文](context.md)
+[开发手册](../README.md) · [Go API 参考](../api/go/aop.md#aop) · [迁移指南](aop-migration.md) · [代码生成式切面（`aspect`）](aspect.md)
 
-多个方法都要记审计日志或清理输入时，可以把这段逻辑写成切面。切面决定是否继续调用下一层，也能在业务方法返回后处理结果。先看要增强的是新入口还是已有方法，再选织入方式。
+HF 的编译期 AOP（`github.com/hyperf/hf/aop`）通过 Go `-toolexec` 与临时 overlay 在编译阶段为任意函数、方法、泛型实例或第三方依赖织入切面，不改写原始源码、不依赖容器或接口代理，基准中覆盖的常用静态调用路径可达到 **0 B/op、0 allocs/op**。
 
-| 适用场景 | 如何织入 | 测试与构建 |
-| --- | --- | --- |
-| 为私有实现[生成公开方法](#为一组方法添加审计)，或需要多次调用下游 | 使用 `aspect` 和 `//hyperf:weave`。运行 `hf generate .` 并提交生成的包装文件 | 继续用原生 Go 命令 |
-| [增强已有函数或方法](#为已有方法添加编译期切面)，按签名改参数、读取注解或修改结果 | 用 `aop` 声明绑定，编译时织入。每层最多调用一次下游 | 用 `hf go test`、`hf go run` 和 `hf build` |
+> 如需在纯原生 `go build` 环境下为私有实现生成公开包装方法，请改看[代码生成式切面（`aspect` / `weave`）](aspect.md)。
 
-两个示例可以独立运行。排查已有项目时，先[检查切面与包装文件](#检查切面与包装文件)，再按需查阅[行为调整](#调整编译期切面的行为)和[生成与排查](#生成预览与排查)。
+## 目录
 
-## 为一组方法添加审计
+1. [设计理念与性能取舍](#1-设计理念与性能取舍)
+2. [与 PHP Hyperf 的 Aspect / Annotation 对照](#2-与-php-hyperf-的-aspect--annotation-对照)
+3. [全部公开 API 直白速查](#3-全部公开-api-直白速查)
+4. [快速上手：函数切面、结构体切面与绑定入口](#4-快速上手函数切面结构体切面与绑定入口)
+5. [Point 完整用法：元信息、接收者、参数、结果与上下文](#5-point-完整用法元信息接收者参数结果与上下文)
+6. [串行重试、短路返回与 panic/defer/recover 隔离](#6-串行重试短路返回与-panicdeferrecover-隔离)
+7. [结构体注解、动态提供者与跨包监听](#7-结构体注解动态提供者与跨包监听)
+8. [批量匹配、优先级、泛型与 Go 1.27 泛型方法](#8-批量匹配优先级泛型与-go-127-泛型方法)
+9. [`p` 的各种传递写法与快慢双轨降档](#9-p-的各种传递写法与快慢双轨降档)
+10. [跨包复用与无侵入织入第三方依赖（`.hf/aop`）](#10-跨包复用与无侵入织入第三方依赖hfaop)
+11. [切面单测（`aop/aoptest`）与端到端测试](#11-切面单测aopaoptest与端到端测试)
+12. [如何写出 0 分配最高性能切面](#12-如何写出-0-分配最高性能切面)
+13. [已知使用限制与上线检查清单](#13-已知使用限制与上线检查清单)
+14. [CLI 命令、检查与报错排查](#14-cli-命令检查与报错排查)
 
-`Reader` 提供两个读取入口。`ReadThrough` 会调用同一实例的 `ReadOne`。两个入口都要记录审计日志，只有 `ReadOne` 需要检查访问权限。
+---
 
-用 `hf new --preset minimal demo example.org/demo` 创建应用，在 `demo/modules/catalog/reader.go` 中写入以下代码。
+## 1. 设计理念与性能取舍
 
-~~~go
-package catalog
+- **只有一种切面写法**：不分 `Before` / `After` / `Around`，所有切面都实现同一个方法 `Process(ctx context.Context, p aop.Point) error`（普通函数用 `aop.Func` 包一下）。在 `p.Proceed()` 前改参数就是前置，直接 `return err` 不调下游就是拦截，在 `p.Proceed()` 后或 `defer` 里读结果就是后置，放循环里多调几次就是重试。
+- **编译期按需织入，默认 0 分配**：Go 没有运行时类代理，靠反射拦方法每次调用都会装箱分配，拼错参数名也要到线上才报错。HF 在编译阶段通过 `-toolexec` 和临时 overlay 生成包装代码：切面里用到了哪个参数、哪个返回值、哪个注解，就只把对应的局部变量取地址留在栈上，没用到的不打包，并在编译期直接检查名字和类型。
+- **性能与灵活度的取舍（快慢双轨）**：
+  - 平时在切面里直接用 `p`，或者拆成同包辅助函数、Aspect 自己的其他方法、局部别名、立即闭包，全部走**快路径**：**0 分配 + 编译期查错**。
+  - 同步传递 `p` 给跨包工具函数、接口、函数变量，或用变量指定参数名和下标时，仅当前层会改用全量槽位。用 `hf aop explain` 核对哪些层发生了降档。捕获 `p` 的闭包还需要通过同步性检查。
 
-import (
-	"context"
-	"errors"
-	"log/slog"
+---
 
-	"github.com/hyperf/hf/aspect"
-)
+## 2. 与 PHP Hyperf 的 Aspect / Annotation 对照
 
-type Reader struct{}
-type read = aspect.Method[string, string]
+如果你熟悉 PHP Hyperf 的 `hyperf/di` AOP 和注解，可以直接按下面对照上手：
 
-func NewReader() *Reader { return &Reader{} }
-
-//hyperf:weave rule 100 Read* ReadOne
-func (r *Reader) audit(name string, next read) read {
-	return func(ctx context.Context, key string) (string, error) {
-		slog.InfoContext(ctx, "begin", "method", name)
-		defer slog.InfoContext(ctx, "end", "method", name)
-		return next(ctx, key)
-	}
-}
-
-//hyperf:weave rule 10 ReadOne
-func (r *Reader) guard(_ string, next read) read {
-	return func(ctx context.Context, key string) (string, error) {
-		if key == "private" {
-			return "", errors.New("denied")
-		}
-		return next(ctx, key)
-	}
-}
-
-//hyperf:weave ReadOne rules
-func (r *Reader) readOne(_ context.Context, key string) (string, error) {
-	return "item:" + key, nil
-}
-
-//hyperf:weave ReadThrough rules
-func (r *Reader) readThrough(ctx context.Context, key string) (string, error) {
-	return r.ReadOne(ctx, key)
-}
-
-//hyperf:command catalog read
-func Read(ctx context.Context, args []string, reader *Reader) (string, error) {
-	if len(args) != 1 {
-		return "", errors.New("expected one key")
-	}
-	return reader.ReadThrough(ctx, args[0])
-}
-~~~
-
-在应用根目录 `demo/` 运行。
-
-~~~sh
-hf generate .
-hf check .
-hf describe aspects
-hf aop check ./modules/catalog
-go run . catalog read 42
-go run . catalog read private
-~~~
-
-`catalog read 42` 输出 `item:42`，审计日志记录了两次进入和两次退出。可以沿着调用链看每个切面在哪里执行。
-
-~~~text
-ReadThrough  开始审计
-└─ ReadOne   开始审计
-   ├─ guard  检查 key
-   └─ readOne  仅在 guard 放行后读取
-   ReadOne   结束审计
-ReadThrough  结束审计
-~~~
-
-`catalog read private` 报错 `denied` 并以非零状态退出。这次 `guard` 没有调用 `next`，因此跳过了 `readOne`。两层审计的 `defer` 仍会执行。这里仅用字符串判断演示如何提前返回。
-
-`hf describe aspects` 会列出 `ReadOne`、`ReadThrough` 以及两条规则的声明和源码位置。`hf aop check ./modules/catalog` 会核对生成的包装文件，并按方法列出匹配结果。`ReadOne` 先执行 `self.audit` 再执行 `self.guard`，`ReadThrough` 只执行 `self.audit`。只需单方法示例时，可用 [`hf make aspect note`](../quick-start/generators.md) 生成一个带输入规范化逻辑的服务。
-
-## 选择方法
-
-在私有切面方法上使用 `//hyperf:weave rule 优先级 模式 [更多模式]`，在私有业务方法上使用 `//hyperf:weave 公开方法名 rules`。
-
-规则只匹配同一接收者上显式选择 `rules` 的公开方法名，区分大小写。`*` 匹配零个或多个字符。上例中 `Read*` 和 `ReadOne` 同时命中了 `ReadOne`，但它们属于同一条规则，所以只执行一次 `audit`。
-
-优先级数值越大，切面越靠外，越早进入、越晚返回。同优先级先按包内文件名的字典序，再按文件内声明顺序进入。
-
-`Reader` 和 `*Reader` 分别匹配。业务方法的接收者须为非泛型类型，签名为 `(context.Context, In) (Out, error)`。切面的 `aspect.Method[In, Out]` 必须和目标方法匹配。遇到多个参数或结果时，可把它们组合成结构体。
-
-未标记的方法和其他接收者不受影响。若规则没有匹配任何入口，或选择了 `rules` 的入口却没有匹配到规则，生成器会报告相应的源码位置。
-
-## 在内部调用时保留切面
-
-生成器在 `modules/catalog/zz_hyperf_weave.gen.go` 里写入 `ReadOne` 和 `ReadThrough`。业务代码也要调用生成的公开方法。若将示例中的 `r.ReadOne(ctx, key)` 改为 `r.readOne(ctx, key)`，生成器会报告 `bypasses advice, use ReadOne`。该检查只覆盖本次构建选中的包源码。权限敏感的操作仍应校验真实调用者和资源归属。
-
-共享接收者上的切面可以访问[构造时注入的服务](di.md)。每次调用的计时、跟踪信息请保存在返回函数的局部变量或 `ctx` 里。跨请求共享的可变字段需要自行同步。
-
-## 显式声明一条调用链
-
-若各业务方法使用的切面差别很大，也可以直接列出切面。要将上例改成显式链，移除 `audit` 和 `guard` 上两条 `rule` 声明，保留两个方法体，再分别将业务方法的声明替换为下表中的内容。
-
-| 业务方法 | 替换声明 |
+| PHP Hyperf（Aspect / Annotation） | Go HF（`github.com/hyperf/hf/aop`） |
 | --- | --- |
-| `readOne` | `//hyperf:weave ReadOne once self.guard:10 self.audit:100` |
-| `readThrough` | `//hyperf:weave ReadThrough once self.audit:100` |
+| `#[Aspect]` + `AbstractAspect::process(ProceedingJoinPoint $p)` | 实现 `aop.Aspect` 接口的 `Process(ctx context.Context, p aop.Point) error`，无状态函数可用 `aop.Func(fn)` |
+| `$classes = [Service::class . '::load', '*Service::read*']` | `aop.Weave((*Service).Load, aop.WithAspect(...))` 或 `aop.Match("*Service.Read*").Exclude(...)` |
+| `public ?int $priority = 100`（越大越靠外） | `aop.WithPriority(100)`（编译期 `int` 常量，越大越靠外，默认 `0`） |
+| `$p->process()` 执行原方法 / 重试 | `p.Proceed()` / `p.ProceedContext(ctx)`（支持在同步循环里串行重试） |
+| `$p->className`、`$p->methodName` | `p.Meta().Package`、`p.Meta().Receiver`、`p.Meta().Method` |
+| `$p->getInstance()` 获取目标对象 | `aop.Receiver[*Service](p)` 或 `aop.Receiver[SomeInterface](p)` |
+| `$p->getArguments()` / 修改 `$p->arguments['keys']['key']` | `aop.Arg[T](p, "key")` / `aop.SetArg(p, "key", v)` |
+| `$res = $p->process(); return $newRes;` 修改返回值 | `v, ok := aop.Result[T](p, index...)` / `aop.SetValue(p, v)` 或 `aop.SetResult(p, index, v)`（末尾 `error` 由 `p.Proceed()` 返回） |
+| `#[Attribute]` + `AbstractAnnotation` 定义注解 | 任意具名非切面 Go 结构体（如 `type Limit struct { Max int }`） |
+| 方法上贴 `#[RateLimit(max: 60)]` | `//hyperf:annotation ratelimit.Limit Max=60`（常量字段）或 `aop.Weave(target, aop.WithAnnotation(...))` |
+| 注解传回调，如 `#[RateLimit(key: [Key::class, 'build'])]` | `aop.WithAnnotation(func() A { ... })`、`func(aop.Meta) A { ... }`，或在注解结构体字段里直接带函数 |
+| `$annotations = [RateLimit::class]` 切面监听注解 | `aop.OnAnnotation[Limit](aspect, opts...)`（支持跨包监听） |
+| `$p->getAnnotationMetadata()->method[RateLimit::class]` | `cfg, ok := aop.Annotation[Limit](p)` |
+| 给 `vendor/` 第三方包加切面（生成代理类） | 在应用根目录 `.hf/aop/<import-path>/bind.go` 声明 `aop.Weave`（不改 `go.mod` 与本地模块缓存） |
+| 启动时扫描生成代理类，依赖 `runtime/container/proxy` | 编译期通过 `hf test` / `hf go` / `hf build` 织入；关键绑定用 `aop.Require(...)` 防止原生 `go build` 静默跳过 |
 
-`self.` 引用当前接收者的方法或已初始化的函数字段。包级切面直接写名称。显式链同优先级时按列出顺序进入。替换后重新执行 `hf generate .`，两个命令的业务行为保持一致。
+---
 
-## 控制委托次数
+## 3. 全部公开 API 直白速查
 
-使用 `rules` 或显式链上的 `once` 时，每次调用都重新建立切面链，每一层最多委托一次。第二次调用 `next` 会得到输出类型的零值和 `aspect.ErrNextCalled`，即使第一次调用失败或触发 panic 也不会恢复次数。不要保存 `next` 留给下一次请求。
+`aop` 包只暴露极简的业务接口，全部代码不到 150 行；`aop/aoptest` 用于脱离织入的独立单测；`aop/runtime` 供编译器生成的包装代码调用，业务源码只需导入 `github.com/hyperf/hf/aop`。
 
-省略显式链的 `once` 时允许多次委托，应先确认业务操作可安全重复。需要手动装配时，可选用 `aspect.Bind` 绑定固定顺序的切面，或用 `aspect.BindRules` 在装配时为一个方法匹配规则。调用方须通过返回的函数进入切面链，直接调用原函数会跳过切面。
+### 3.1 `aop` 绑定、匹配与切面契约
 
-## 为已有方法添加编译期切面
+| API | 一句话说明 |
+| --- | --- |
+| `type Aspect interface { Process(ctx context.Context, p Point) error }` | 唯一切面接口。带状态或配置的结构体直接实现它 |
+| `type Func func(ctx context.Context, p Point) error` | 函数适配器，把无状态普通函数或泛型函数实例包装为 `Aspect` |
+| `type RequireContext struct{}` | 嵌入结构体切面，要求每个命中的目标首参（接收者后）为 `context.Context` |
+| `type RequireError struct{}` | 嵌入结构体切面，要求每个命中的目标末尾返回 `error` |
+| `aop.Weave(target, opts...)` | 唯一绑定入口，写在包级 `var _ = ...` 中；`target` 可为函数、方法表达式、精确泛型实例或 `aop.Match(...)` |
+| `aop.Require(rules...)` | 包住一个或多个 `aop.Weave(...)`；若程序被原生 `go build` 跳过织入，包初始化时直接 panic |
+| `aop.WithAspect(aspects...)` | 为目标附加一个或多个切面（同规则内按参数顺序从外到内执行） |
+| `aop.WithAnnotation(annotations...)` | 为目标附加一个或多个结构体注解（静态值、`func() A` 或 `func(aop.Meta) A`） |
+| `aop.WithPriority(priority)` | 设置本条声明直接指定的切面优先级（编译期 `int` 常量，默认 `0`，数值越大越靠外） |
+| `aop.WithRequireContext()` | 选项版签名约束，要求命中的每个目标首个非接收者参数为 `context.Context` |
+| `aop.WithRequireError()` | 选项版签名约束，要求命中的每个目标末尾返回 `error` |
+| `aop.Match(patterns...).Exclude(patterns...)` | 在当前包内按通配符 `*`（不跨 `.`）批量选择函数或方法，并排除指定目标 |
+| `aop.OnAnnotation[A](aspect, opts...)` | 注册注解监听器；任何附着了结构体注解 `A` 的目标自动触发 `aspect`（支持跨包） |
+| `type UnhandledError` | 无 `error` 返回值的目标若有错误逃逸出最外层切面，将以此类型 panic（支持 `errors.Unwrap`） |
 
-假设已有一个 `Reader.Read` 方法。调用方传入 `" 42 "` 时，希望读取 `42`。传入 `" private "` 时，希望拒绝访问，同时记下这次失败。下面用三个切面实现，业务方法仍然只负责读取。
+### 3.2 `Point` 方法与访问器
 
-请使用支持 `hf go` 的 HF 版本。新项目可运行 `hf new --preset minimal demo example.org/demo`，再进入 `demo/`。已有应用直接新建下文的文件即可。
+| API | 一句话说明 |
+| --- | --- |
+| `p.Meta() aop.Meta` | 返回目标元信息：`Package`、`Receiver`、`Method`、`HasContext`、`HasError` |
+| `p.Proceed() error` | 用本层当前参数与默认上下文执行下一层（可跳过，也可在同步循环中串行多次调用） |
+| `p.ProceedContext(ctx) error` | 仅对本轮下游覆盖上下文，不修改本层默认参数（传 `nil` 时当轮使用 `context.Background()`） |
+| `aop.Receiver[T](p) T` | 读取方法接收者；`T` 可为精确接收者类型或它实现的接口（普通函数不可调用） |
+| `aop.Arg[T](p, name) T` | 按声明参数名读取入参（类型必须与目标完全一致；变参 `...E` 用 `[]E` 读取） |
+| `aop.SetArg(p, name, value)` | 改写本层参数值，对后续每次 `p.Proceed()` 生效；不会泄漏到外层切面 |
+| `aop.Result[T](p, index...) (T, bool)` | 读取业务返回值（省略 `index` 默认第 0 项，不含末尾 `error`）；`ok` 区分“未写”与“显式写了零值” |
+| `aop.SetValue(p, value)` / `aop.SetResult(p, index, value)` | 分别写入第 0 项和指定项，均无返回值。即使写入零值或 typed nil，读取时 `ok` 也为 `true` |
+| `aop.Annotation[A](p) (A, bool)` | 读取目标上附着的具名结构体注解 `A`；未附着时返回 `(zero, false)` |
 
-如果沿用上一个示例的应用，之后也要用 `hf go run . catalog read 42` 运行旧命令。两个命令共享应用入口，启动时都会初始化下面的 `files` 包。该包使用了 `aop.Require`，未织入时会阻止应用启动。
+### 3.3 `aop/aoptest` 独立单测工具
 
-### 声明目标和切面
+| API | 一句话说明 |
+| --- | --- |
+| `aoptest.Run(ctx, aspect, opts...) error` | 在普通 `go test` 中直接运行切面的 `Process(ctx, p)`，返回后自动关闭帧 |
+| `aoptest.WithMeta(m)` | 设置 `p.Meta()` 返回的目标元信息 |
+| `aoptest.WithReceiver(recv)` | 设置 `aop.Receiver[T](p)` 读取的模拟接收者 |
+| `aoptest.WithArg(name, &val)` | 绑定可读写入参指针，单测结束后可直接断言 `val` 是否被 `SetArg` 改写 |
+| `aoptest.WithResult(index, &val)` | 绑定可读写业务结果指针（从 `0` 开始），可断言 `SetResult` 写回的值 |
+| `aoptest.WithAnnotation(val)` | 绑定目标注解值，供切面内 `aop.Annotation[A](p)` 读取 |
+| `aoptest.WithProceed(fn)` | 模拟下游调用。默认使用传给 `Run` 的上下文，`ProceedContext` 可单次覆盖 |
 
-新建 `modules/files/reader.go`。这里用拼接字符串模拟读取，用固定键演示拒绝访问。实际授权应根据调用者身份和资源归属判断。
+`aoptest.WithArg("ctx", &arg)` 与 `Run` 的上下文相互独立。假设初始上下文是 A，切面用 `SetArg` 把目标的 `ctx` 首参改为 B，随后依次调用 `ProceedContext(C)` 和 `Proceed()`。真实织入的目标收到 C、B，单测回调收到 C、A。涉及上下文改写和重试时，用 `hf test` 验证真实调用。
+
+---
+
+## 4. 快速上手：函数切面、结构体切面与绑定入口
+
+下面的完整包展示了函数切面（`aop.Func`）、结构体切面（嵌入 `aop.RequireContext` / `aop.RequireError`）、优先级顺序与 `aop.Require` 防漏保护。
 
 ~~~go
-package files
+package orders
 
 import (
 	"context"
@@ -156,325 +128,996 @@ import (
 	"github.com/hyperf/hf/aop"
 )
 
-type Reader struct{}
+var ErrBlocked = errors.New("blocked key")
 
-func NewReader() *Reader { return &Reader{} }
-
-func (*Reader) Read(ctx context.Context, key string) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	return "file:" + key, nil
+// 写法 1：无状态函数切面（用 aop.Func 适配）
+func trimKey(_ context.Context, p aop.Point) error {
+	aop.SetArg(p, "key", strings.TrimSpace(aop.Arg[string](p, "key")))
+	return p.Proceed()
 }
 
-func trim(key *string) { *key = strings.TrimSpace(*key) }
-
-var ErrDenied = errors.New("denied")
-
-func guard(key string) error {
-	if key == "" || key == "private" {
-		return ErrDenied
-	}
-	return nil
+// 写法 2：带配置与签名约束的结构体切面（直接实现 aop.Aspect）
+type Guard struct {
+	aop.RequireContext
+	aop.RequireError
+	Blocked string
 }
 
-func audit(ctx context.Context, p aop.Point, event string) error {
-	err := p.Proceed()
-	slog.InfoContext(ctx, event, "method", p.Meta().Method, "err", err)
-	return err
-}
-
-var _ = aop.BindWithContext((*Reader).Read,
-	aop.Around(audit, 100).With("event", "file.read"),
-)
-
-var _ = aop.Require(aop.Bind((*Reader).Read,
-	aop.Before(trim, 80),
-	aop.Before(guard, 60),
-))
-
-//hyperf:command files read
-func ReadFile(ctx context.Context, args []string, reader *Reader) (string, error) {
-	if len(args) != 1 {
-		return "", errors.New("expected one key")
-	}
-	return reader.Read(ctx, args[0])
-}
-~~~
-
-`aop.Bind` 放在目标所在包的顶层，使用 `var _ = ...` 声明。方法写成方法表达式 `(*Reader).Read`，不要传入已绑定实例的 `reader.Read`。包级函数直接传函数名。切面可以是本包函数或从其他包导入的导出函数。
-
-普通 `Bind` 允许目标省略上下文或末尾的 `error`，具体要求取决于各个切面的签名。`BindWithContext` 要求所有命中目标的首参都是 `context.Context`。
-
-同一目标的多个绑定按优先级从大到小进入，返回时顺序相反。优先级默认为 0，同优先级按编译输入中的声明顺序进入。下面按 `Read` 的实际执行顺序，说明为什么拒绝访问时仍能留下审计记录。
-
-| 优先级 | 切面 | 执行过程 |
-| --- | --- | --- |
-| 100 | `audit` | `p.Proceed()` 调用内层，返回后记录方法名和错误。用 `return err` 将拒绝原因交给调用者 |
-| 80 | `trim` | 按业务参数名 `key` 绑定。`*string` 让切面可以改写本次调用的参数，后续各层看到清理后的值 |
-| 60 | `guard` | 返回 `error` 的 `Before` 就是守卫。返回 `nil` 才会进入业务方法，返回错误时业务结果为零值 |
-
-`aop.Require` 保护它包住的绑定。普通 `go build` 可能编译成功，但未织入的程序在初始化这个包时会 panic。没有保护的绑定则会被原生 Go 跳过。请同时调整本地、IDE、CI 和发布流程的入口。
-
-### 运行并核对执行顺序
-
-在应用根目录执行。这里的 `hf generate .` 为新命令和构造函数生成装配。编译期切面在 `hf go` 或 `hf build` 编译时织入，默认只修改临时编译输入。
-
-~~~sh
-hf generate .
-hf check .
-hf aop explain ./modules/files Reader.Read
-hf go run . files read " 42 "
-~~~
-
-`explain` 应依次列出 `100 point audit`、`80 before trim` 和 `60 guard guard`，还能看到参数来源、切面定义和绑定位置。第一条业务命令返回 `file:42`，审计日志含 `file.read method=Read err=<nil>`。
-
-再单独运行拒绝用例。保留引号中的空格，才能验证守卫收到的是清理后的键。
-
-~~~sh
-hf go run . files read " private "
-~~~
-
-命令输出 `denied` 并以非零状态退出。日志含 `file.read method=Read err=denied`。如果把守卫放到 `trim` 之前，带空格的键会绕过本例的检查。
-
-### 用测试固定成功和拒绝行为
-
-新建 `modules/files/reader_test.go`。直接调用公开方法即可覆盖整个切面链。
-
-~~~go
-package files
-
-import (
-	"errors"
-	"testing"
-)
-
-func TestRead(t *testing.T) {
-	r := NewReader()
-	got, err := r.Read(t.Context(), " 42 ")
-	if got != "file:42" || err != nil {
-		t.Fatalf("read: got %q, %v", got, err)
-	}
-	got, err = r.Read(t.Context(), " private ")
-	if got != "" || !errors.Is(err, ErrDenied) {
-		t.Fatalf("guard: got %q, %v", got, err)
-	}
-}
-~~~
-
-~~~sh
-hf go test -race -count=1 ./modules/files
-hf build .
-./dist/app files read " 42 "
-~~~
-
-测试应通过，发布产物也应返回 `file:42`。需要验证防漏保护时，单独执行 `go test -count=1 ./modules/files`，预期出现 `required binding was not woven`。
-
-## 确定切面的目标模块
-
-先确认要增强的方法在哪里定义。应用可以从依赖导入切面函数，在本地目标上使用它。独立组件通过 `//hyperf:component` 注册命令、服务等入口后，目标函数依然属于组件自己的 Go 模块。即便两个模块放在同一个仓库，或通过本地 `replace` 引入，应用构建也不会改写依赖源码。在同一个 `go.work` 中，多个模块都可能显示 `Module.Main=true`。判断目标归属时，检查目标目录向上最近的 `go.mod` 是否就是应用的模块文件。
-
-| 绑定方式 | 交付前的行为 |
-| --- | --- |
-| 本地目标使用外部切面函数 | 可织入。构建并核对正常输出和拒绝路径 |
-| 外部组件在自己的目标上声明 `aop.Require` | 生成、检查和构建均报错，指出模块与目标符号 |
-| 外部组件在自己的目标上声明可选绑定 | 给出警告，严格检查拒绝。直接运行产物不会获得该增强 |
-
-交付前在应用根目录运行 `hf generate`、`hf aop check --strict` 和 `hf build`。`hf go` 是底层 Go 命令代理，不负责检查完整的组件装配。
-
-在 `hf aop check --json` 中检查 `diagnostics` 的 `dependency_binding`。若业务依赖增强效果，可将目标移入应用模块，也可由组件显式调用切面逻辑。移除 `Require` 只能取消必需约束，不能让外部目标生效。
-
-生成、检查和构建时保持相同的 `GOFLAGS`、平台和 `CGO_ENABLED`。用 `go list -json ./modules/...` 核对 `GoFiles` 与 `CgoFiles`。支持的声明会从活动源文件中读取。方法包装遇到不支持的 cgo 目标时应先把目标移到普通 Go 包。指令中的冒号后允许空白，字符串中的同名文本不会注册切面。
-
-## 检查切面与包装文件
-
-准备发布时，先用 `hf aop check` 查出哪些方法依赖编译期织入，再按项目要求决定是否启用 `--strict`。命令只读项目文件，不启动应用。它能检查当前源码和生成的包装，无法证明某个二进制文件已织入切面。发布前仍要用实际产物测试正常和拒绝路径。
-
-检查使用本机 Go 工具链，关闭工作区（`GOWORK=off`），不会联网下载依赖。请在应用模块根目录运行，先确保当前模块的依赖可用。省略包名时检查 `./...`，也可以传入一个 Go 包或包模式。检查范围随当前平台、构建标签和 cgo 开关变化。检查选中的本地包及其显式导入的组件绑定，不包括测试文件，也不会把整个依赖树当作可织入的目标。
-
-~~~sh
-hf aop check
-hf aop check --json ./modules/files
-~~~
-
-| JSON 字段 | 如何判断 |
-| --- | --- |
-| `weave` | 按包列出包装文件和状态。`current` 表示内容与当前声明一致。`bindings` 按预期调用顺序列出切面，每条记录的 `file` 和 `line` 指向被包装的私有方法 |
-| `compile_checked` | 为 `false` 时，编译期分析尚未完成。先处理报错再重查，此时切勿把空数组当作没有绑定 |
-| `compile` | 按目标列出编译期切面。`file` 和 `line` 标明绑定位置，`required` 表示这条绑定是否直接由 `aop.Require` 保护 |
-| `diagnostics` | 每项包含级别 `level`、诊断码 `code` 和说明 `message`。警告允许检查通过，有错误时 `ok` 为 `false` 并以非零状态退出 |
-
-上例中，`Reader.Read` 的 `trim` 和 `guard` 共用一个 `Require`，`audit` 则单独绑定。默认检查会为 `audit` 报 `optional_binding` 警告，仍以零状态退出。单独运行 `hf aop check --strict ./modules/files`，同一条提示会升级为错误，命令以非零状态退出。虽然未织入时这个包已经无法初始化，严格模式仍逐条核对绑定。
-
-如果团队要求连审计也必须织入，可用 `aop.Require(...)` 包住整个 `aop.BindWithContext(...)` 表达式，重跑严格检查和 `hf go test ./modules/files`。使用类型化注解时也要保护对应的绑定。注释指令无法直接加 `Require`，可改写成显式绑定。只提供元数据的 `aop.Tag` 不会单独增加切面。
-
-包装文件缺失（`missing`）或与当前声明不符（`stale`）时，两种模式都会失败。核对声明后运行 `hf generate .`。如果移除了最后一个目标，原包装文件仍在（`orphan`），先排除构建标签选错的可能，再按[迁移指南](aop-migration.md#更换目标和切面)核对文件归属和内容。检查命令不会替你删除它。
-
-自建工具若依赖完整 HF 模块，可导入 `github.com/hyperf/hf/weaving`，调用 `weaving.Inspect(dir, files)`。离线应用随附的 `framework/` 不含此工具包。传入 `go list -json` 中的 `Dir` 和 `GoFiles`，保持构建标签一致，依赖解析使用 `readonly` 或 `vendor` 模式。检查成功后，`Inspection.State` 为 `none` 表示该包既无包装声明，也无旧包装文件。`Inspection.Bindings` 给出计划中的切面顺序。编译期绑定请用上面的命令查询。
-
-## 调整编译期切面的行为
-
-下面每种写法都从原始的 `modules/files/reader.go` 出发。试下一种之前，先恢复原示例。每次修改后，用 `hf aop explain ./modules/files Reader.Read` 核对实际绑定，再运行 `hf go test ./modules/files`。
-
-### 就近标注单个方法
-
-只想在方法旁标注审计时，删除原先包含 `audit` 的整段 `var _ = aop.BindWithContext(...)`，保留 `audit` 函数和受 `Require` 保护的绑定。在 `Read` 的声明正上方添加一行。
-
-~~~go
-//hyperf:aspect audit priority=100 event="file.read"
-~~~
-
-`//hyperf:aspect` 声明环绕切面，`//hyperf:before` 声明前置切面或守卫。例如，`//hyperf:before trim priority=80` 等效于 `aop.Before(trim, 80)`。同一目标的同一切面只能选一种写法，重复绑定会报错。
-
-这些指令可与 `//hyperf:route`、`//hyperf:command`、`//hyperf:provide` 一起使用。指令选项接受常量字面量，动态取值或要求强制织入时请用 Go 声明。
-
-### 按需生成切面参数
-
-`.With("event", "file.read")` 按切面形参名传入常量。若多个方法共用审计，可将 `audit` 函数和它的绑定替换为下面的代码，根据目标名称生成事件名。
-
-~~~go
-func eventName(m aop.Meta) string { return "file." + m.Method }
-
-func audit(ctx context.Context, p aop.Point, event aop.Lazy[string]) error {
-	err := p.Proceed()
-	slog.InfoContext(ctx, event.Get(), "method", p.Meta().Method, "err", err)
-	return err
-}
-
-var _ = aop.BindWithContext((*Reader).Read,
-	aop.Around(audit, 100).WithMetaFunc("event", eventName),
-)
-~~~
-
-日志中的事件名变为 `file.Read`。若无须读取目标信息，可改用 `.WithFunc("event", fn)`，其中 `fn` 的签名为 `func() string`。
-
-形参写成 `string` 时，一进入切面就会求值。写成 `aop.Lazy[string]` 时，每次 `Get()` 都会调用提供函数。若要复用结果，请将它保存在局部变量中。选项名不能与目标业务参数名冲突。
-
-### 用强类型 next 给下游设置超时
-
-当切面知道目标的返回类型时，可直接接收 `next`。在导入列表中加入 `"time"`，将以下代码追加到文件末尾。守卫通过后才开始计时。
-
-~~~go
-func limit(ctx context.Context, next func(context.Context) (string, error)) (string, error) {
-	child, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return next(child)
-}
-
-var _ = aop.Bind((*Reader).Read, aop.Around(limit, 40))
-~~~
-
-`next(child)` 将派生上下文传给业务方法，下游仍需主动响应取消。若沿用当前上下文，可将 `next` 声明为 `func() (string, error)` 并调用 `next()`。业务参数已绑定，无需再传 `key`。
-
-每层最多调用一次 `next`。重复调用时，若最后一个返回值为 `error`，会收到 `aop.ErrNextCalled`。没有这个返回值时会触发 panic。
-
-### 用 Point 读取参数并提前返回
-
-多个方法签名不同时，可用 `aop.Point` 复用切面。切面可在 `Point` 前接收 `context.Context`，也可以返回 `error`。无返回值时默认保留下游错误。声明了 `error` 的切面若要保留原错误，请像 `audit` 一样返回 `Proceed` 的结果。
-
-将以下代码追加到文件末尾，用固定键模拟缓存命中。缓存切面的优先级低于守卫，让缓存命中也经过权限检查。
-
-~~~go
-func sample(p aop.Point) error {
-	key, ok := aop.Arg[string](p, "key")
-	if !ok {
-		return aop.ErrBinding
-	}
-	if key == "sample" {
-		return aop.Return(p, "cached:sample", nil)
+func (g Guard) Process(ctx context.Context, p aop.Point) error {
+	key := aop.Arg[string](p, "key")
+	if key == "" || key == g.Blocked {
+		slog.WarnContext(ctx, "blocked", "method", p.Meta().Method)
+		return ErrBlocked
 	}
 	return p.Proceed()
 }
 
-var _ = aop.Bind((*Reader).Read, aop.Around(sample, 40))
-~~~
+type Service struct{}
 
-运行 `hf go run . files read " sample "` 应得到 `cached:sample`。命中时 `aop.Return` 写入业务值和错误，外层的 Go `return` 结束切面。未命中时 `p.Proceed()` 继续调用业务方法。
-
-| 需要做什么 | 写法与约束 |
-| --- | --- |
-| 读取目标信息和接收者 | `p.Meta().Method` 获取方法名。`r, ok := aop.Receiver[*Reader](p)` 获取当前实例，使用前检查 `ok` |
-| 改写参数 | 在委托前调用 `aop.SetArg(p, "key", value)` 并检查错误。开始委托后会返回 `aop.ErrStarted` |
-| 替换上下文 | 目标首参是 `context.Context` 时可调用 `p.ProceedContext(child)`。它与 `p.Proceed()` 共用一次委托机会，重复调用返回 `aop.ErrNextCalled` |
-| 修改成功结果 | 委托成功后用 `v, ok := aop.Value[string](p)` 读取唯一业务值，再用 `aop.SetValue(p, v)` 写回。多值用 `aop.Result[T](p, index)` 和 `aop.SetResult(p, index, v)`，从 0 开始，末尾的 `error` 不占序号 |
-| 处理错误 | `aop.Error(p)` 读取当前错误。委托后可用 `aop.SetError(p, err)` 覆盖或 `aop.ClearError(p)` 清除。切面显式返回的非空错误优先。成功返回前必须写齐业务结果，否则会得到 `aop.ErrMissingResult` |
-
-参数名和结果下标须是编译期常量，读写类型须与目标签名匹配。只在当前切面内同步操作 `p`，不要保存它、传给辅助函数或交给 goroutine。需要异步处理时先取出所需数据。
-
-### 批量匹配、排除目标和覆盖注解
-
-如果多个读取入口需要不同的审计事件，可以用 Go 类型描述配置。删除原示例的 `audit` 函数和它的 `BindWithContext` 声明，保留清理和守卫的绑定，再追加以下代码。
-
-~~~go
-func (r *Reader) ReadLatest(ctx context.Context) (string, error) {
-	return r.Read(ctx, "42")
+func (*Service) Load(ctx context.Context, key string) (string, error) {
+	return "order:" + key, nil
 }
 
-func (*Reader) ReadHealth() bool { return true }
+// 绑定到目标方法：可在一个 aop.Require 里合并多条 Weave；数值越大越在外层，先 trimKey(100) 再 Guard(50)
+var _ = aop.Require(
+	aop.Weave((*Service).Load, aop.WithAspect(aop.Func(trimKey)), aop.WithPriority(100)),
+	aop.Weave((*Service).Load, aop.WithAspect(Guard{Blocked: "private"}), aop.WithPriority(50)),
+)
+~~~
 
-type Audit struct{ Event string }
+要点说明：
+- `aop.Weave` 写在目标所在包的顶层 `var _ = ...` 声明中；方法写成方法表达式 `(*Service).Load`（值接收者写 `Box.Read`，不要传已绑定实例的 `svc.Load`），包级函数直接传函数名（导出和未导出函数均支持）。
+- 同一目标的切面按优先级**从大到小进入、逆序退出**（默认 `0`，同优先级按参数和声明顺序稳定排序）。上例中 `trimKey(100)` 先把 `" private "` 清理为 `"private"`，内层 `Guard(50)` 收到清理后的值并直接返回 `ErrBlocked`，不调用 `p.Proceed()`，业务方法不会执行。
+- `aop.Require(rules...)` 支持一次包住一个或多个 `aop.Weave(...)`，只要程序被原生 `go test` / `go build` 跳过织入，包初始化时会立刻 panic（`required weaving was not applied`）；本地、CI 与发布统一改用 `hf test`、`hf go run`、`hf build`。
 
-func record(ctx context.Context, p aop.Point, cfg Audit) error {
-	err := p.Proceed()
-	slog.InfoContext(ctx, cfg.Event, "method", p.Meta().Method, "err", err)
+~~~sh
+hf aop explain ./orders Service.Load
+hf test -race -count=1 ./orders
+~~~
+
+### 4.1 全部绑定与切面写法组合
+
+下面汇总 `aop.Weave`、`aop.Require`、`aop.WithAspect`、`aop.Match` 和各类切面形态的完整组合，按需直接套用：
+
+~~~go
+package combos
+
+import (
+	"context"
+	"sync/atomic"
+
+	"github.com/hyperf/hf/aop"
+)
+
+// 1. 普通无状态函数切面 & 泛型函数切面
+func audit(_ context.Context, p aop.Point) error      { return p.Proceed() }
+func traceVal[T any](_ context.Context, p aop.Point) error { return p.Proceed() }
+
+// 2. 结构体值切面（无状态配置）
+type tagAspect struct{ Name string }
+
+func (tagAspect) Process(_ context.Context, p aop.Point) error { return p.Proceed() }
+
+// 3. 结构体指针切面（带共享状态，同条 Match 规则命中多个目标时共享同一实例，注意并发安全）
+type counterAspect struct{ Hits atomic.Int64 }
+
+func (c *counterAspect) Process(_ context.Context, p aop.Point) error {
+	c.Hits.Add(1)
+	return p.Proceed()
+}
+
+// 4. 泛型结构体切面
+type observe[T any] struct{}
+
+func (*observe[T]) Process(_ context.Context, p aop.Point) error { return p.Proceed() }
+
+// 5. 通过构造函数初始化切面（包初始化期求值一次，返回 nil 时自动 panic 提示位置）
+func newCounter() *counterAspect { return &counterAspect{} }
+
+type metaNote struct{ Owner string }
+
+type Service struct{}
+
+func (*Service) ReadUser(ctx context.Context, id int) (string, error)   { return "u", nil }
+func (*Service) ReadOrder(ctx context.Context, id int) (string, error)  { return "o", nil }
+func (*Service) ReadHealth(ctx context.Context, id int) (string, error) { return "ok", nil }
+
+type Box struct{ Base int }
+
+func (b Box) Value(n int) int { return b.Base + n }
+
+func helperAdd(a, b int) int { return a + b }
+
+// 组合 A：WithAspect 一次传多个切面（或同条 Weave 写多个 WithAspect）+ Match/Exclude + 注解 + 签名约束
+// 同一条 Weave 内的多个切面共享同一优先级，按参数从左到右由外向内执行
+var _ = aop.Require(
+	aop.Weave(
+		aop.Match("*Service.Read*").Exclude("*Service.ReadHealth"),
+		aop.WithAspect(
+			aop.Func(audit),         // 最外层
+			tagAspect{Name: "read"}, // 中间层
+			newCounter(),            // 最内层（ReadUser 与 ReadOrder 共享同一个 counterAspect）
+		),
+		aop.WithAnnotation(metaNote{Owner: "core"}),
+		aop.WithPriority(80),
+		aop.WithRequireContext(),
+		aop.WithRequireError(),
+	),
+	// 组合 B：同一 aop.Require 内合并多个不同目标（含值接收者方法、未导出包级函数、泛型切面）
+	aop.Weave(
+		Box.Value,
+		aop.WithAspect(&observe[int]{}, aop.Func(traceVal[int])),
+	),
+	aop.Weave(
+		helperAdd,
+		aop.WithAspect(tagAspect{Name: "fn"}),
+	),
+)
+~~~
+
+| 组合维度 | 支持写法 | 关键规则 |
+| --- | --- | --- |
+| 切面形态 | `aop.Func(fn)`、`aop.Func(fn[int])`、`Val{}`、`&Ptr{}`、`&Gen[int]{}`、`ctor()`、跨包切面 | 必须是编译期具体的非接口类型；`ctor()` 返回 `nil` 时初始化阶段立即报错 |
+| 单规则多切面 | `WithAspect(a, b, c)` 或同条 `Weave` 写多个 `WithAspect` | 共享本条 `Weave` 的 `WithPriority`，按参数从左到右由外向内执行；不支持 `slice...` 展开 |
+| 不同优先级 | 拆成多条 `Weave` 各自配 `WithPriority(n)` | 可统一包进同一个 `aop.Require(w1, w2, ...)`；每条 `Weave` 最多一个 `WithPriority` |
+| 签名约束 | 切面结构体内嵌入 `aop.RequireContext`/`aop.RequireError`，或声明处写 `WithRequireContext()`/`WithRequireError()` | 嵌入约束跟随切面类型复用，选项约束跟随单条 `Weave`/`OnAnnotation` |
+| 目标形态 | 包级函数（含未导出）、`(*T).M`、`T.M`、泛型实例、`Match(...).Exclude(...)` | `Match("*")` 匹配包内全部包级函数，`Match("*.*")` 匹配包内全部方法；不可切切面自身的 `Process` |
+| `Require` 组合 | `Require(w1)`、`Require(w1, w2, ...)`、`Require(Weave(t, WithAnnotation(A{})))` | 每条被包住的 `Weave` 必须至少激活一个切面（来自 `WithAspect` 或可见的 `OnAnnotation`） |
+
+---
+
+## 5. `Point` 完整用法：元信息、接收者、参数、结果与上下文
+
+### 5.1 接收者、变参、多结果与无参/无返回值目标
+
+- `aop.Receiver[T]` 既可以取指针接收者 `*Store`、值接收者 `ValBox`，也可以取它们实现的接口（便于跨包复用）；普通包级函数不可调用 `Receiver`。
+- 变参 `keys ...string` 按切片 `[]string` 读写；多结果按从 `0` 开始的下标访问，末尾 `error` 由 `p.Proceed()` 返回、不占下标。
+- 目标函数完全没有参数、没有返回值、没有 `context.Context` 或没有 `error` 时，切面依然使用同一套 `Process(ctx, p)` 签名：无 `context.Context` 首参时 `ctx` 为 `context.Background()`，无业务返回值时不能调用 `Result`/`SetResult`。
+
+~~~go
+package store
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/hyperf/hf/aop"
+)
+
+type PrefixProvider interface{ Prefix() string }
+
+type Store struct{ prefix string }
+
+func (s *Store) Prefix() string { return s.prefix }
+
+func (s *Store) BatchRead(ctx context.Context, keys ...string) (int, string, error) {
+	return len(keys), s.prefix + strings.Join(keys, ","), nil
+}
+
+func normalizeAndTag(_ context.Context, p aop.Point) error {
+	// 1. 读接收者接口（也可写 aop.Receiver[*Store](p)）
+	prefix := aop.Receiver[PrefixProvider](p).Prefix()
+
+	// 2. 变参按切片读写：主动 Clone 避免修改调用方底层数组
+	keys := slices.Clone(aop.Arg[[]string](p, "keys"))
+	for i, k := range keys {
+		keys[i] = strings.TrimSpace(k)
+	}
+	aop.SetArg(p, "keys", keys)
+
+	if err := p.Proceed(); err != nil {
+		return err
+	}
+
+	// 3. 多结果读取与写回：默认第 0 项，第 1 项显式传下标 1
+	count, ok0 := aop.Result[int](p)
+	joined, ok1 := aop.Result[string](p, 1)
+	if ok0 && ok1 && count > 0 {
+		aop.SetValue(p, count+1)               // 写第 0 项
+		aop.SetResult(p, 1, joined+"@"+prefix) // 写第 1 项
+	}
+	return nil
+}
+
+var _ = aop.Require(aop.Weave((*Store).BatchRead, aop.WithAspect(aop.Func(normalizeAndTag))))
+~~~
+
+### 5.2 上下文传递规则：`ctx`、`SetArg` 与 `ProceedContext`
+
+假设目标为 `Read(reqCtx context.Context, key string) (string, error)`，调用方传入 `A`：
+
+| 操作方式 | 本层局部变量 `ctx` | 本次下游收到 | 下一次普通 `p.Proceed()` 收到 |
+| --- | --- | --- | --- |
+| 直接 `p.Proceed()` | `A` | `A` | `A` |
+| `aop.SetArg(p, "reqCtx", B)` 后 `p.Proceed()` | `A` | `B` | `B`（已更新本层默认） |
+| `p.ProceedContext(C)` | `A` | `C` | `A`（仅当轮生效） |
+| 先 `SetArg("reqCtx", B)`，再 `ProceedContext(C)` | `A` | `C` | `B` |
+| `p.ProceedContext(nil)` | `A` | `context.Background()` | 保持本层默认（`A` 或 `B`） |
+
+若目标函数本身没有 `context.Context` 首参，切面收到的 `ctx` 为 `context.Background()`，且外层依然可以通过 `p.ProceedContext(child)` 将派生上下文传递给更内层的切面。
+
+~~~go
+func withTimeout(ctx context.Context, p aop.Point) error {
+	child, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	return p.ProceedContext(child)
+}
+~~~
+
+---
+
+## 6. 串行重试、短路返回与 `panic`/`defer`/`recover` 隔离
+
+HF 为每一层切面维护独立的参数副本与结果槽位，并在每次进入下游前清空上一轮的业务结果和 `written` 标记。只有下游**正常返回**时，结果才会发布到当前层。
+
+这带来三个核心语义保证：
+
+1. **短路返回零值也能被外层分辨**：内层不调 `p.Proceed()`、直接 `aop.SetValue(p, 0)` 时，外层读 `v, ok := aop.Result[int](p)` 得到 `(0, true)`；如果内层什么都没写直接 `return nil`，外层得到 `(0, false)`，业务调用方收到零值。
+2. **重试不会残留脏结果或脏上下文**：第 1 轮失败或内层写完结果后发生 `panic`，外层 `recover` 后立刻读 `aop.Result`，结果已被清零且 `ok == false`；内层对参数的改写也不会泄漏回外层。
+3. **业务自身的 `defer` 正常生效**：原函数修改命名返回值的 `defer` 会在回到切面之前执行完毕，切面里的 `defer` 可以读到最终结果。
+
+~~~go
+package retry
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/hyperf/hf/aop"
+)
+
+var ErrTransient = errors.New("transient")
+
+func retryWithBackoff(ctx context.Context, p aop.Point) error {
+	var err error
+	for attempt := 1; attempt <= 3; attempt++ {
+		child, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		err = p.ProceedContext(child)
+		cancel()
+		if !errors.Is(err, ErrTransient) {
+			return err
+		}
+		// 下一轮重试前可以改写参数
+		aop.SetArg(p, "attempt", attempt+1)
+	}
 	return err
 }
 
-var policy = aop.Annotate[Audit](aop.Around(record, 100))
+// 2. 缓存短路返回显式零值：外层 Result 得到 (0, true)，与未写 (0, false) 区分开
+func shortCircuitZero(_ context.Context, p aop.Point) error {
+	if aop.Arg[string](p, "key") == "zero" {
+		aop.SetValue(p, 0)
+		return nil
+	}
+	return p.Proceed()
+}
 
-var _ = aop.BindWithContext(
-	aop.Match("Reader.Read*").Exclude("Reader.ReadHealth"),
-	policy.With(Audit{Event: "file.lookup"}),
+// 3. 切面内 recover 下游 panic 并重试或写入兜底结果
+// （注意：目标函数体不能直接调 recover()，但切面内部可以正常 recover 下游 panic）
+func recoverAndFallback(_ context.Context, p aop.Point) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			// defer 中不能 SetResult；如需写入兜底结果，在独立函数里 recover 后再回到切面体写 SetResult
+			err = errors.New("downstream panicked")
+		}
+	}()
+	return p.Proceed()
+}
+
+// 4. 目标无 error 返回值时：内层返回的错误可以被外层切面吞掉；
+// 若错误直达最外层切面仍未被处理，将 panic(aop.UnhandledError{Meta, Err})。
+func recoverNoError(_ context.Context, p aop.Point) error {
+	if err := p.Proceed(); err != nil {
+		aop.SetValue(p, "fallback")
+		return nil // 吞掉错误并写入兜底结果，不会触发 UnhandledError
+	}
+	return nil
+}
+~~~
+
+---
+
+## 7. 结构体注解、动态提供者与跨包监听
+
+用普通 Go 具名结构体作为注解，配合 `aop.OnAnnotation[A]` 把“策略实现”与“业务标注”解耦。注解结构体不能实现 `aop.Aspect` 接口，防止把切面误当注解。
+
+### 7.1 定义注解与跨包监听（策略包 `ratelimit`）
+
+~~~go
+package ratelimit
+
+import (
+	"context"
+	"errors"
+
+	"github.com/hyperf/hf/aop"
 )
 
-var _ = aop.Bind((*Reader).Read, policy.With(Audit{Event: "file.read"}))
+// Limit 是具名结构体注解；可携带静态字段，也可携带运行时回调函数
+type Limit struct {
+	Max     int
+	Burst   int
+	KeyFunc func(ctx context.Context, key string) string
+}
+
+var ErrLimited = errors.New("rate limited")
+
+type limiter struct{}
+
+func (limiter) Process(ctx context.Context, p aop.Point) error {
+	cfg, ok := aop.Annotation[Limit](p)
+	if !ok || cfg.Max <= 0 {
+		return p.Proceed()
+	}
+	key := aop.Arg[string](p, "key")
+	if cfg.KeyFunc != nil {
+		key = cfg.KeyFunc(ctx, key)
+	}
+	if key == "hot" {
+		return ErrLimited
+	}
+	return p.Proceed()
+}
+
+type metrics struct{}
+
+func (metrics) Process(_ context.Context, p aop.Point) error { return p.Proceed() }
+
+// 注册全局注解监听：任何导入 ratelimit（含空白导入 _ "example.org/app/ratelimit"）的包只要附着 Limit 即生效。
+// 每个注解类型最多注册一条 OnAnnotation[A]；需要串联多个切面时，在同条声明中追加 aop.WithAspect(...) 按从外到内执行。
+var _ = aop.OnAnnotation[Limit](
+	metrics{},
+	aop.WithAspect(limiter{}),
+	aop.WithPriority(90),
+	aop.WithRequireError(),
+)
 ~~~
 
-运行以下命令检查匹配结果。
+### 7.2 在业务包附着注解：注释指令、静态值与动态提供者
+
+~~~go
+package catalog
+
+import (
+	"context"
+
+	"example.org/app/ratelimit"
+	"github.com/hyperf/hf/aop"
+)
+
+// 纯元数据注解（未注册 OnAnnotation，不会额外增加切面，可供其他切面查询）
+type Public struct{}
+type Scope struct{ Team string }
+
+// 方式 1：//hyperf:annotation 注释指令（支持零字段标记、多字段常量，以及在同一目标上叠写多行）
+//hyperf:annotation Public
+//hyperf:annotation Scope Team="catalog"
+//hyperf:annotation ratelimit.Limit Max=60 Burst=10
+func GetItem(ctx context.Context, key string) (string, error) {
+	return "item:" + key, nil
+}
+
+func Search(ctx context.Context, key string) (string, error) {
+	return "search:" + key, nil
+}
+
+func List(ctx context.Context, key string) (string, error) {
+	return "list:" + key, nil
+}
+
+// 方式 2a：无参动态提供者 func() A
+func defaultLimit() ratelimit.Limit {
+	return ratelimit.Limit{Max: 30, Burst: 5}
+}
+
+// 方式 2b：带元信息的动态提供者 func(aop.Meta) A
+func dynamicLimit(m aop.Meta) ratelimit.Limit {
+	return ratelimit.Limit{
+		Max: 10,
+		KeyFunc: func(_ context.Context, key string) string {
+			return m.Method + ":" + key
+		},
+	}
+}
+
+func localLog(_ context.Context, p aop.Point) error { return p.Proceed() }
+
+// 批量默认注解 + 精确目标覆盖 + 与 WithAspect 混用
+// - 同一注解类型覆盖优先级：精确泛型实例 > 精确目标 > Match 批量默认
+// - Weave 的 WithPriority 只作用于本条 WithAspect，不会覆盖 OnAnnotation 自己的优先级
+var _ = aop.Weave(
+	aop.Match("Get*", "Search", "List"),
+	aop.WithAnnotation(ratelimit.Limit{Max: 100}),
+)
+
+var _ = aop.Require(
+	aop.Weave(Search, aop.WithAnnotation(dynamicLimit, Public{})),
+	aop.Weave(List, aop.WithAspect(aop.Func(localLog)), aop.WithPriority(50), aop.WithAnnotation(defaultLimit)),
+)
+~~~
+
+关于注解与监听的几个关键细节：
+- **空白导入生效**：业务包即使没有直接引用 `ratelimit` 中的其他符号，只要有 `import _ "example.org/app/ratelimit"`（或者已经引入注解类型 `ratelimit.Limit`），监听就会自动生效。
+- **快路径求值时机**：在进入读取该注解的切面层时调用一次提供者；不读取该注解的切面不会触发求值。
+- **动态降档路径求值时机**：延迟到运行时真正首次调用 `aop.Annotation[A](p)` 时才执行提供者，并在本次调用内按次缓存（同一轮多次读取不重复求值，未读取的动态注解提供者执行 **0 次**）。
+
+---
+
+## 8. 批量匹配、优先级、泛型与 Go 1.27 泛型方法
+
+### 8.1 `Match` 与 `Exclude`
+
+- `aop.Match("Read*")` 仅匹配当前包的包级函数；`aop.Match("*Service.Read*")` 仅匹配方法（`*` 不跨越 `.`）。
+- 每个正向模式和每个 `Exclude` 模式都必须至少命中一个目标，且排除后至少保留一个目标，防止因重构改名留下静默失效的死规则。
+- 优先级数值越大越先进入、越晚退出；同优先级按声明实参顺序、文件序与位置稳定排序。`WithPriority` 只作用于同一声明中直接指定的切面。
+
+### 8.2 泛型函数、精确类型实例与 Go 1.27 泛型方法
+
+~~~go
+package repo
+
+import (
+	"context"
+
+	"github.com/hyperf/hf/aop"
+)
+
+func trace(_ context.Context, p aop.Point) error    { return p.Proceed() }
+func traceInt(_ context.Context, p aop.Point) error { return p.Proceed() }
+
+// 1. 泛型函数可按整条声明或精确实例织入。同一目标可以绑定同一泛型切面的不同实例。
+// 重复绑定同一实例会报错。类型别名与原类型视为同一类型。
+func Load[T any](id int) T { var zero T; return zero }
+
+var _ = aop.Weave(aop.Match("Load"), aop.WithAspect(aop.Func(trace)))
+var _ = aop.Weave(Load[int], aop.WithAspect(aop.Func(traceInt)), aop.WithPriority(10))
+
+// 2. 泛型接收者方法：整条声明批量匹配 vs 精确选择 Repository[string]
+type Repository[T any] struct{}
+
+func (*Repository[T]) Find(key string) T { var zero T; return zero }
+
+var _ = aop.Weave(aop.Match("Repository.*"), aop.WithAspect(aop.Func(trace)))
+var _ = aop.Weave((*Repository[string]).Find, aop.WithAspect(aop.Func(traceInt)), aop.WithPriority(10))
+
+// 3. Go 1.27 泛型方法：同时支持接收者类型参数 K 与方法类型参数 V
+type Store[K comparable] struct{}
+
+func (*Store[K]) At[V any](values []V, index int) V { return values[index] }
+
+// 整条声明批量匹配 + 精确规则（Store[int].At[string]，调用方省略可推导类型实参时同样命中）
+var _ = aop.Weave(aop.Match("Store.At"), aop.WithAspect(aop.Func(trace)))
+var _ = aop.Weave((*Store[int]).At[string], aop.WithAspect(aop.Func(traceInt)), aop.WithPriority(10))
+~~~
+
+在命令行查询含方括号的泛型目标时，用单引号包裹参数，避免 shell 展开：
 
 ~~~sh
-hf aop usages ./modules/files Audit
-hf aop explain ./modules/files Reader.Read
-hf aop explain ./modules/files Reader.ReadLatest
+hf aop explain ./repo 'Store[int].At[string]'
 ~~~
 
-| 目标 | 选中的配置 | 日志 |
+---
+
+## 9. `p` 的各种传递写法与快慢双轨降档
+
+复杂切面可以自然拆成多个函数或方法，无需把全部代码堆在 `Process` 里。编译器会**按层独立判断**走快路径还是自动降档：
+
+### 9.1 快路径传法大全（0 分配 + 编译期强校验）
+
+下面这些写法全部留在**零分配快路径**，编译器会递归跟踪 `p` 校验每个参数名、类型、结果下标和 `defer` 只读规则：
+
+- 切面体内直接用 `p`；
+- 局部别名：`q := p`、`var r aop.Point; r = q`；
+- 立即调用的匿名闭包：`func(pt aop.Point) { ... }(p)`；
+- 同包静态辅助函数：`recordHelper(p)`、多层调用 `step1(p) -> step2(p)`、泛型辅助函数 `readArg[string](p)`、递归/互递归函数；
+- Aspect 自身方法或其他同包具体类型的方法：`a.checkKey(p)`、`defer a.logResult(p)`（跨包切面调用**自己包里**的私有辅助方法同样走快路径）；
+- 方法表达式：`(aop.Point).Proceed(p)`。
+
+~~~go
+package passfast
+
+import (
+	"context"
+
+	"github.com/hyperf/hf/aop"
+)
+
+type AuditAspect struct{}
+
+func (a *AuditAspect) Process(ctx context.Context, p aop.Point) error {
+	// 1. 局部别名（短声明 & 显式赋值）
+	q := p
+	var r aop.Point
+	r = q
+
+	// 2. 立即调用的匿名闭包 + Aspect 自身方法
+	func(pt aop.Point) { a.checkKey(pt) }(r)
+
+	// 3. 同包静态辅助函数 & 同包泛型辅助函数
+	if readArg[string](r) == "retry" {
+		return retryRec(r, 2) // 4. 同包递归辅助函数
+	}
+
+	// 5. defer 中只读辅助方法（编译器递归确认 logResult 无写/委托操作）
+	defer a.logResult(r)
+
+	// 6. 方法表达式同样支持
+	return (aop.Point).Proceed(r)
+}
+
+func readArg[T any](p aop.Point) T { return aop.Arg[T](p, "key") }
+
+func retryRec(p aop.Point, left int) error {
+	err := p.Proceed()
+	if err == nil || left <= 1 {
+		return err
+	}
+	return retryRec(p, left-1)
+}
+
+func (*AuditAspect) checkKey(p aop.Point) {
+	if aop.Arg[string](p, "key") == "" {
+		panic("empty key")
+	}
+}
+
+func (*AuditAspect) logResult(p aop.Point) {
+	_, _ = aop.Result[string](p)
+	_ = p.Meta()
+}
+
+func Fetch(ctx context.Context, key string) (string, error) { return "ok:" + key, nil }
+
+var _ = aop.Require(aop.Weave(Fetch, aop.WithAspect(&AuditAspect{})))
+~~~
+
+### 9.2 自动降档传法大全（同步可用，仅触发的那一层降档）
+
+以下同步用法只使当前层改用全量槽位，其他快路径切面仍可保持零分配。降档层的动态注解仅在实际读取时求值。
+
+1. 传给**跨包工具函数**：`exthelper.Inspect(p)`、`defer exthelper.Log(p)`；
+2. 传给**接口方法**：`h.Handle(p)`；
+3. 传给**函数变量 / 回调**：`cb(p)`；
+4. 传给**变参辅助函数**：`visitAll(p)`（形如 `func(ps ...aop.Point)`）；
+5. 传入**非常量参数名或非常量下标**：`aop.Arg[string](p, field)`、`aop.Result[string](p, idx)`。
+
+`cb(p)` 仍使用动态槽位。对于初始化后未改写、未取址的局部函数变量，HF 可以跟踪直接赋给它的同包函数或函数字面量，检查是否在 `defer` 中写入或继续委托。经由接口、可变函数变量等无法确定目标的调用，调用者仍须保证同步执行、用完即弃。避免在这些回调里延迟修改参数或结果。
+
+直接调用 `cb(p)` 与把捕获 `p` 的闭包交给别的函数有区别。闭包可立即调用，也可交给能确认直接同步调用它的同包函数，或作为 `(*cache.Store).Remember` 的加载函数。`context.AfterFunc` 和无法确认同步执行的回调会被拒绝。若只需异步记录日志，先在切面内取出所需字段，再把这些值传给回调。
+
+先定义一个跨包工具包 `exthelper`。
+
+~~~go
+package exthelper
+
+import "github.com/hyperf/hf/aop"
+
+func TrimAndInspect(p aop.Point) {
+	if v := aop.Arg[string](p, "key"); v == "alias" {
+		aop.SetArg(p, "key", "real")
+	}
+}
+
+func LogMeta(p aop.Point) {
+	_ = p.Meta().Method
+}
+~~~
+
+在业务包中，把上述 5 种写法全部放进同一个目标上验证（快路径外层 + 降档中间层 + 快路径内层互不干扰）：
+
+~~~go
+package passdyn
+
+import (
+	"context"
+
+	"example.org/app/exthelper"
+	"github.com/hyperf/hf/aop"
+)
+
+type pointHandler interface{ Handle(aop.Point) }
+
+type keyHandler struct{}
+
+func (keyHandler) Handle(p aop.Point) { _ = aop.Arg[string](p, "key") }
+
+func visitAll(ps ...aop.Point) {
+	for _, pt := range ps {
+		_ = pt.Meta().Method
+	}
+}
+
+func fastOuter(_ context.Context, p aop.Point) error { return p.Proceed() }
+
+func dynMiddle(_ context.Context, p aop.Point) error {
+	// 1. 传给跨包工具函数（含 defer 只读跨包函数）
+	exthelper.TrimAndInspect(p)
+	defer exthelper.LogMeta(p)
+
+	// 2. 传给接口方法
+	var h pointHandler = keyHandler{}
+	h.Handle(p)
+
+	// 3. 传给函数变量 / 回调
+	cb := func(pt aop.Point) { _ = pt.Meta().Package }
+	cb(p)
+
+	// 4. 传给变参辅助函数
+	visitAll(p)
+
+	// 5. 非常量参数名 & 非常量结果下标
+	argName := "key"
+	_ = aop.Arg[string](p, argName)
+	if err := p.Proceed(); err != nil {
+		return err
+	}
+	resIdx := 0
+	_, _ = aop.Result[string](p, resIdx)
+	return nil
+}
+
+func fastInner(_ context.Context, p aop.Point) error { return p.Proceed() }
+
+func Query(ctx context.Context, key string) (string, error) { return "v:" + key, nil }
+
+var _ = aop.Require(aop.Weave(
+	Query,
+	aop.WithAspect(aop.Func(fastOuter), aop.Func(dynMiddle), aop.Func(fastInner)),
+))
+~~~
+
+运行 `hf aop explain` 时，`ACCESS` 列会直接标出哪一层触发了降档以及原因，而 `fastOuter` / `fastInner` 依然留在 0 分配快路径：
+
+~~~text
+PRIORITY  SOURCE   ASPECT     DEFINED            WOVEN              ACCESS
+0         default  fastOuter  service.go:22      service.go:53
+0         default  dynMiddle  service.go:24      service.go:53      dynamic (exthelper.TrimAndInspect)
+0         default  fastInner  service.go:49      service.go:53
+~~~
+
+> 降档层内如果拼错参数名、类型不匹配或结果下标越界，编译期无法提前捕获，会在运行时触发清晰 panic；未读取的动态注解提供者依然严格执行 **0 次**。
+
+### 9.3 禁止的 `p` 传递写法（编译期拒绝）与替代方案
+
+| 禁止写法 | 报错原因 | 正确替代写法 |
 | --- | --- | --- |
-| `Read` | 显式 `Audit` 覆盖批量默认值，`record` 只执行一次 | `file.read` |
-| `ReadLatest` | 使用批量默认值，内部再调用 `Read` | 先记录内层的 `file.read`，再记录外层的 `file.lookup` |
-| `ReadHealth` | 在检查签名前就被排除，因此无需接收上下文 | 此绑定不记录日志 |
+| `go func() { _ = p.Proceed() }()` | 切面返回后帧已关闭，异步并发读写栈槽位不安全 | 先取出普通值再开协程；超时改用 `p.ProceedContext(childCtx)` |
+| `saved = p` / `ch <- p` / `s.pt = p` | 逃逸到全局变量、结构体字段、channel、切片或 map | 只在本次同步调用链中传递局部变量 |
+| `defer aop.SetResult(p, 0, v)` / `defer p.Proceed()` | `defer` 中只允许读取 `Point`，禁止写参数/写结果/委托 | 把 `SetArg` / `SetResult` / `Proceed` 写在普通控制流里 |
+| `any(p)` / `append(nil, p)` / `panic(p)` | 类型转换与 builtin 绕过生命周期检查 | 保持 `aop.Point` 静态类型直接传参 |
 
-`Match` 只搜索当前包。`Reader.Read*` 匹配方法，`Read*` 只匹配包级函数。每个模式都必须命中。每个排除模式都要匹配原集合中的目标，最终至少保留一个目标。`Exclude` 只影响当前 `Match`，其他独立绑定仍然有效。
+---
 
-同一级别重复绑定同类型注解会报错。若只想附加元数据，可以在绑定中加入 `aop.Tag(...)`，在已有切面中用 `aop.Annotation[T](p)` 读取。标签本身不会增加切面。
+## 10. 跨包复用与无侵入织入第三方依赖（`.hf/aop`）
 
-## 生成、预览与排查
+### 10.1 跨包复用切面（策略包 → 业务包）
 
-以下命令在应用根目录运行，目标选择器写作 `Reader.Read`，省略 Go 方法表达式里的括号和星号。
+把通用的审计、鉴权、脱敏切面单独放在策略包里，业务包直接导入并传给 `aop.WithAspect(...)`。因为策略包里的 `Audit` 结构体及其私有 helper 都属于同一个策略包，**跨包绑定到业务方法时依然走 0 分配快路径，且享受完整编译期参数校验**：
 
-~~~sh
-hf aop usages ./modules/files guard
-hf aop preview ./modules/files Reader.Read
-hf aop gen --dry-run --kind around --name Trace ./modules/files Reader.Read
+策略包 `sharedaudit`：
+
+~~~go
+package sharedaudit
+
+import (
+	"context"
+	"log/slog"
+	"strings"
+
+	"github.com/hyperf/hf/aop"
+)
+
+type Audit struct {
+	aop.RequireContext
+	Event string
+}
+
+func (a Audit) Process(ctx context.Context, p aop.Point) error {
+	key := a.readKey(p) // 调用本策略包私有方法：跨包织入时仍走 0 分配快路径
+	err := p.Proceed()
+	slog.InfoContext(ctx, a.Event, "method", p.Meta().Method, "key", key, "err", err)
+	return err
+}
+
+func (Audit) readKey(p aop.Point) string { return aop.Arg[string](p, "key") }
+
+// 也可直接导出函数切面供其他包用 aop.Func(sharedaudit.TrimKey) 复用
+func TrimKey(_ context.Context, p aop.Point) error {
+	aop.SetArg(p, "key", strings.TrimSpace(aop.Arg[string](p, "key")))
+	return p.Proceed()
+}
 ~~~
 
-`usages` 反查守卫绑定到哪些目标，`preview` 显示生成的入口和抽出的业务函数体。`gen` 根据目标签名生成切面模板，可选 `before`、`guard`、`around`、`point`。去掉 `--dry-run` 后会创建 `modules/files/aop_Trace_hook.go`，其中包含切面函数和绑定，遇到同名符号或现有文件会报错。
+业务包 `billing` 直接复用跨包切面：
 
-如需在源码中保留可阅读的织入预览，可按需执行下面的命令。快照只是注释，不能让原生 Go 构建执行切面。
+~~~go
+package billing
 
-~~~sh
-hf aop sync ./modules/files
-hf aop sync --check ./modules/files
-hf aop clean ./modules/files
+import (
+	"context"
+
+	"example.org/app/sharedaudit"
+	"github.com/hyperf/hf/aop"
+)
+
+type Service struct{}
+
+func (*Service) Charge(ctx context.Context, key string) (string, error) {
+	return "charged:" + key, nil
+}
+
+var _ = aop.Require(aop.Weave(
+	(*Service).Charge,
+	aop.WithAspect(
+		sharedaudit.Audit{Event: "billing.charge"},
+		aop.Func(sharedaudit.TrimKey),
+	),
+))
 ~~~
 
-`sync` 写入快照，`sync --check` 只检查是否过期，`clean` 移除快照。省略包路径时三者默认选择 `./...`。
+### 10.2 确定切面的目标模块
 
-| 现象 | 检查方法 |
+先区分切面目标属于当前应用模块、第三方依赖模块，还是外部独立组件：
+
+| 绑定来源 | 构建与检查行为 |
 | --- | --- |
-| `hf describe aspects` 看不到目标 | 用 `hf aop check` 同时查看两种来源。`describe aspects` 只列 `weave` 声明，编译期绑定详情用 `hf aop explain` 查询 |
-| 业务结果没有变化或出现 `required binding was not woven` | 核对实际运行的测试和构建命令。使用 `hf go test`、`hf go run`、`hf go build` 或 `hf build` |
-| 改名后无法编译 | 核对 `Match` 模式、切面形参名和 `Arg` 的常量名。守卫和返回 `error` 的 Point 切面要求目标以 `error` 结尾 |
-| 批量绑定出现签名错误 | 检查命中集合，缩小模式或排除不兼容的目标。泛型函数、泛型接收者方法、变参函数、`init` 和直接调用 `recover` 的目标不支持织入 |
+| 应用模块内源码声明 `aop.Weave` / `aop.Require` | 随 `hf go` / `hf test` / `hf build` 织入；源码中的 `Require` 在原生 `go build` 启动时 panic |
+| 应用根目录 `.hf/aop/<import-path>/bind.go` | 无侵入织入本模块包或第三方依赖（含 `hf go run main.go` 显式文件模式）；原生 `go build` 忽略 `.hf/aop`，外部 `Require` 仅在走 HF 工具链或 `hf aop check` 时生效 |
+| 外部组件源码自行声明的 `aop.Require` / 可选绑定 | 应用不会自动织入独立组件模块内部的绑定；组件内 `Require` 在生成/检查/构建时报错，可选绑定报 `dependency_binding` 警告（`--strict` 拒绝） |
 
-更多签名组合、跨包复用和生成代码示例见[编译期 AOP 完整示例与 API 手册](aop-examples.md)。已有 `//hyperf:weave` 项目可按[迁移指南](aop-migration.md)逐个切换目标。
+用 `hf go run main.go` 指定文件时，HF 按这些源文件所在目录最近的 `go.mod` 判断归属。例如，从应用根目录运行 `hf go run -trimpath ./standalone/main.go`，如果 `standalone` 有自己的 `go.mod`，就只应用父模块为该包声明的外部绑定。进入 `standalone` 后再运行 `hf go run main.go`，它自己的源码规则才生效。两种构建可以共用 Go 缓存。开启覆盖率或 cgo 后，HF 在生成临时文件前按 `go list` 的原始包目录区分应用和依赖。即使 `TMPDIR` 位于父模块内，同路径前缀的独立子模块也只使用应用为它声明的外部规则。
+
+应用为独立组件的 `Other` 声明外部切面时，同包 `Own` 的可选绑定仍不生效。组件注册的 `OnAnnotation` 监听器仍可供应用使用。若业务依赖 `Own` 的增强逻辑，须在应用的 `.hf/aop/<组件包路径>/bind.go` 中明确声明该绑定，或由组件直接调用切面逻辑。
+
+默认从当前模块查找 `.hf/aop`。父目录中自动发现的 `go.work` 不会替换模块的绑定目录。显式设置 `GOWORK=auto` 或指定 `go.work` 的绝对路径时，HF 同时查找模块和工作区。只有一处有 `bind.go` 就使用该处。两个不同目录都有绑定文件时，检查与构建都会报错，即使构建标签排除了其中的文件。将规则集中到一处，或指定 `GOWORK=off` 只使用当前模块。
+
+### 10.3 直接切入第三方依赖完整示例（`go-redis/v9`）
+
+这个例子让已有的 `rdb.Get(ctx, "alias")` 改读 Redis 中的 `key`，同时记录实际执行的命令。以下代码使用模块 `example.org/aopclients`、HF 和 `github.com/redis/go-redis/v9` v9.17.3。换成自己的模块路径时，也要改绑定文件中 `probe` 的导入路径。
+
+**先找到方法的声明。** 这个版本的 `Client` 嵌入了 `cmdable`。`(*Client).Get` 是提升方法，直接绑定会报 `promoted method Get: select its declaring receiver`。应在 `package redis` 中绑定 `cmdable.Get`。这会同时影响通过 `Client`、`Pipeline` 等类型调用该方法的代码。升级依赖后请重新核对声明接收者。
+
+先创建 `probe/probe.go`。探针只导入切面 API，避免与 Redis 包循环依赖。这里使用包变量做串行测试，生产环境的并发调用应改用按请求隔离的记录方式。
+
+~~~go
+// Package probe is imported by the client bindings and cannot import the clients.
+package probe
+
+import (
+	"context"
+
+	"github.com/hyperf/hf/aop"
+)
+
+// The tests call the selected methods synchronously and run in sequence.
+var (
+	Calls        []string
+	LastGetValue string
+)
+
+func Trace(_ context.Context, p aop.Point) error {
+	Calls = append(Calls, p.Meta().Method)
+	return p.Proceed()
+}
+~~~
+
+再创建 `.hf/aop/github.com/redis/go-redis/v9/bind.go`。第一条规则记录调用顺序，第二条只改写 Get 的参数并读取命令结果。
+
+~~~go
+//go:build go1.26
+
+package redis
+
+import (
+	"context"
+
+	"example.org/aopclients/probe"
+	"github.com/hyperf/hf/aop"
+)
+
+func rewriteGet(_ context.Context, p aop.Point) error {
+	if aop.Arg[string](p, "key") == "alias" {
+		aop.SetArg(p, "key", "key")
+	}
+	if err := p.Proceed(); err != nil {
+		return err
+	}
+	if cmd, ok := aop.Result[*StringCmd](p); ok && cmd != nil {
+		probe.LastGetValue = cmd.Val()
+	}
+	return nil
+}
+
+var _ = aop.Require(aop.Weave(
+	aop.Match("cmdable.MGet", "cmdable.Get", "Client.Pipelined"),
+	aop.WithAspect(aop.Func(probe.Trace)),
+))
+
+var _ = aop.Require(aop.Weave(
+	cmdable.Get,
+	aop.WithAspect(aop.Func(rewriteGet)),
+))
+~~~
+
+用测试数据验证。先将 `key` 写为 `value`，保证 `alias` 不存在，再调用 `rdb.Get(ctx, "alias").Result()`。原生构建应得到 `redis.Nil`，织入后应读到 `value`，此时 `probe.LastGetValue` 也应为 `value`。流水线执行时 `Get` 先把命令入队，等 `Exec` 或 `Pipelined` 返回后再检查命令结果。
+
+~~~sh
+go mod verify
+hf aop explain github.com/redis/go-redis/v9 cmdable.Get
+hf aop check --strict ./...
+hf test -race -count=1 ./...
+hf go build .
+go mod verify
+~~~
+
+`explain` 应列出 `cmdable.Get` 的 `Trace` 和 `rewriteGet`。检查本地包时可能看不到外部目标，需用上面的命令指定 Redis 包和声明方法，并验证实际调用结果。原生 Go 忽略 `.hf/aop`，外部文件内的 `Require` 无法阻止原生构建。使用 HF 装配的应用还可运行 `hf build .`，再核对 `dist` 中的产物。
+
+---
+
+## 11. 切面单测（`aop/aoptest`）与端到端测试
+
+### 11.1 用 `aop/aoptest` 快速单测切面逻辑
+
+普通 `go test` 无需织入即可直接测试切面本身的分流、改参、重试与错误传播：
+
+~~~go
+package orders
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/hyperf/hf/aop"
+	"github.com/hyperf/hf/aop/aoptest"
+)
+
+func TestGuardAspect(t *testing.T) {
+	type routeTag struct{ Scope string }
+
+	key := "private"
+	out := ""
+	called := false
+
+	err := aoptest.Run(
+		t.Context(),
+		Guard{Blocked: "private"},
+		aoptest.WithMeta(aop.Meta{Package: "orders", Receiver: "*Service", Method: "Load", HasContext: true, HasError: true}),
+		aoptest.WithReceiver(&Service{}),
+		aoptest.WithArg("key", &key),
+		aoptest.WithResult(0, &out),
+		aoptest.WithAnnotation(routeTag{Scope: "orders"}),
+		aoptest.WithProceed(func(ctx context.Context) error {
+			called = true
+			out = "order:" + key
+			return nil
+		}),
+	)
+	if !errors.Is(err, ErrBlocked) || called || out != "" {
+		t.Fatalf("got err=%v called=%t out=%q", err, called, out)
+	}
+}
+~~~
+
+### 11.2 分清 `aoptest.Run` 与 `hf test` 各自保证什么
+
+`aoptest.Run` 验证切面的**运行时逻辑**，但不经过编译期静态分析。例如下面这段在 `defer` 中写结果的切面：
+
+~~~go
+func badDefer(_ context.Context, p aop.Point) error {
+	defer aop.SetResult(p, 0, "late")
+	return p.Proceed()
+}
+~~~
+
+- 在 `go test` 中直接调用 `aoptest.Run(..., aop.Func(badDefer), ...)` 不会报编译错；
+- 在真实应用里用 `hf test` 编译织入时，编译器会直接拒绝并报错：`cannot defer SetResult; only Point reads are allowed in deferred code`。
+
+因此最佳实践是：**切面复杂分支用 `aoptest.Run` 跑快单测，真实绑定、签名匹配和多层顺序一律用 `hf test -race -count=1 ./...` 兜底验收。**
+
+---
+
+## 12. 如何写出 0 分配最高性能切面
+
+HF 对核心场景设置了严格的自动化分配门禁（跨 Go 1.26 / 1.27 / 1.28rc1 全部 0 分配）。了解哪些写法 0 分配、哪些写法会分配，可以让你只在真正需要时才付出成本。
+
+| 场景 / 写法 | 预期分配 | 说明与建议 |
+| --- | --- | --- |
+| 直接用 `p`（`Proceed`、`Retry`、`Arg`/`SetArg`、`Result`/`SetResult`、`ProceedContext`、`Annotation`、`Receiver[*Svc]`、多层切面） | **0 B/op, 0 allocs/op** | 默认快路径，全部留在栈上 |
+| 同包辅助函数 `record(p)` 与 Aspect 自身方法 `a.check(p)` | **0 B/op, 0 allocs/op** | 只要 `p` 不逃逸到外部，逃逸分析仍可保持 0 分配（如 `AOP/SamePackageHelper`） |
+| 泛型切面保留泛型业务类型，**显式声明 `p aop.Point`** | **0 B/op, 0 allocs/op** | 如 `func Trace[T ~int](ctx context.Context, p aop.Point) error` |
+| 把 `Point` 本身抽象成类型参数 `Trace[P interface{ Proceed() error }](ctx, p P)` | 非 0 alloc（约 192 B / 6 allocs） | 热路径请显式写 `p aop.Point`，不要把 `Point` 泛型化 |
+| 多字值接收者经 `aop.Receiver[SomeInterface](p)` 读接口 | 24 B/op, 1 alloc/op | Go 原生值转接口装箱成本（与非内联原生调用一致）；读精确值接收者 `Receiver[ValBox]` 或指针接收者接口均为 **0 alloc** |
+| 临时变参字面量 `fn(1, 2)` 经 `SetArg` 原地重切写回 | 16 B/op, 1 alloc/op | 只读变参或调用方复用已有切片 `fn(vals...)` 均为 **0 alloc** |
+| 跨包 helper `ext.Log(p)`、接口/回调、动态变量名/下标 | 非 0 alloc（仅影响当前层） | 触发自动降档，全量打包槽位；热路径建议先取出值再传普通参数，或拆成独立跨包 `Aspect` |
+
+### 五条性能最佳实践
+
+1. **热路径用 `hf aop explain` 巡检**：确认高频入口没有意外出现 `dynamic (...)` 标记。
+2. **跨包复用优先写独立 `Aspect`**：把通用审计/限流写成跨包结构体切面并通过 `aop.WithAspect` 叠上去，比把 `p` 传给跨包工具函数少全量槽位分配，还能享编译期查错。
+3. **泛型切面始终显式写 `p aop.Point`**：只把业务类型放进类型参数 `[T any]`。
+4. **高频方法优先指针接收者或读精确接收者类型**：避免对多字值接收者反复做接口装箱。
+5. **用基准实测守住回归**：对核心入口跑 `hf test -run '^$' -bench . -benchmem ./...` 核对 `0 B/op, 0 allocs/op`。
+
+---
+
+## 13. 已知使用限制与上线检查清单
+
+### 13.1 为什么不能 `go func(p)`？（附正确替代写法）
+
+`Point` 指向的是当前这次函数调用的栈上参数和返回值槽位，切面一旦 `return`，外层 `defer frame.Close()` 会立刻作废句柄。若把 `p` 交给 goroutine，后台协程会在主协程释放帧或返回业务结果的同时读写同一块内存，引发竞态或语义错误。
+
+- **异步日志/上报**：先同步取出普通值，再丢进 `go func`：
+  ~~~go
+  key := aop.Arg[string](p, "key")
+  method := p.Meta().Method
+  go func() { asyncAudit(method, key) }()
+  return p.Proceed()
+  ~~~
+- **超时控制**：不要用 `go func() { done <- p.Proceed() }()` 配合 `select`，直接通过 `p.ProceedContext(childCtx)` 把 deadline 传给下游响应取消。
+
+### 13.2 完整限制清单
+
+- **同步生命周期**：禁止 `go` 使用 `p`，禁止把 `p` 存进全局变量、结构体字段、切片/map、channel 或延迟返回的闭包，禁止类型转换（`any(p)` / `aop.Point(p)`）及 `append`/`new`/`panic` 等 builtin 传递 `p`。
+- **参数和返回值**　不要把 `p` 或其别名赋给闭包的具名返回值，也不要用 `SetArg`、`SetValue`、`SetResult` 把它写入业务数据。直接写入 `Point` 时，即使业务类型为 `any`，编译期检查也会拒绝。通过函数变量间接调用这些写入函数时，传入 `Point` 或 `*Point` 会在修改槽位前触发 panic。要保留方法名，先读出 `p.Meta().Method`。
+- **延迟调用只读**　`defer` 中可以读取 `Meta`、`Arg`、`Result`、`Receiver`、`Annotation`。例如，`defer audit.LogTag[Tag](p)` 可以调用跨包泛型函数，HF 会用实际的 `Tag` 类型检查函数体。禁止延迟调用 `SetArg`、`SetValue`、`SetResult`、`Proceed`、`ProceedContext`，也不能把 `Point` 延迟传给无法确认只读的辅助函数。局部函数变量只有在编译器可以追踪到确定的只读实现时才能用于 `defer`。
+- **目标与参数边界**：不支持织入 `init` 函数和函数体直接调用 `recover()` 的目标（切面内部可以正常 `recover()` 下游 panic）；匿名参数（`func Foo(int)`）与空白参数（`_ int`）不能通过 `Arg` 按名访问。
+- **构建入口与可复现构建**：必须通过 `hf go` / `hf test` / `hf build` 构建；织入带版本号的第三方依赖时，HF 会在用户缓存目录（`hf/aop/v1`）生成只读替换副本，同一缓存根目录下重复构建字节一致，跨机器要实现字节级可复现构建需统一缓存根目录（`HOME` / `XDG_CACHE_HOME` / `LocalAppData`）。
+
+### 13.3 上线前检查清单
+
+1. 鉴权、风控、缓存一致性等不可静默跳过的切面一律包上 `aop.Require(...)`。
+2. CI 统一跑 `hf aop check --strict`、`hf test -race -count=1 ./...` 和 `hf build .`（保持与开发一致的 `GOFLAGS`、平台与 `CGO_ENABLED`）。
+3. 使用 `.hf/aop/` 外部绑定时，确保发布产物来自 `hf build` / `hf go build`（原生 `go build` 不会扫描 `.hf/aop/`）。
+
+---
+
+## 14. CLI 命令、检查与报错排查
+
+### 14.1 常用 CLI 命令
+
+~~~sh
+hf test -race -count=1 ./...                                         # 等价于 hf go test
+hf go run .                                                          # 运行包（含 .hf/aop）
+hf go run main.go                                                    # 显式文件模式（同样生效 .hf/aop）
+hf build .                                                           # 生产构建
+hf aop check [--strict] [--json] [PACKAGE]                           # 核对编译期绑定（及 weave 状态）
+hf aop explain [PACKAGE] <Type.method|function>                      # 查看顺序、槽位与是否 dynamic 降档
+hf aop usages [PACKAGE] <aspect|annotation>                          # 反查切面或注解命中的目标
+hf aop preview [PACKAGE] <Type.method|function>                      # 预览织入后的入口代码
+hf aop gen [--style struct|func] [--name NAME] [--dry-run] [PKG] TGT # 生成切面模板
+hf aop sync [--check] [PACKAGE]                                      # 同步或校验源码注释快照
+hf aop clean [PACKAGE]                                               # 清理源码注释快照
+~~~
+
+同一个应用包可以同时有源码绑定和 `.hf/aop` 外部绑定。修改任意一处后，先用 `hf aop explain` 核对顺序，再运行 `hf aop sync --check`。快照过期时，运行 `hf aop sync` 更新注释，或用 `hf aop clean` 清除快照。同步和清理只改本模块的真实源文件，外部依赖和绑定文件保持原样。`hf aop gen --dry-run` 也可以为这类本地包里的目标预览切面模板。
+
+对于含 `import "C"` 的本地文件，`hf aop sync` 把编译位置映射回实际源文件。先运行 `hf aop sync --check` 确认快照是否过期，更新后再检查一次。无法定位真实源文件时应先核对构建条件，避免手改 Go 缓存中的文件。
+
+### 14.2 `hf aop check` 静态检查与 JSON 输出
+
+`hf aop check` 静态分析当前模块源码与激活的 `.hf/aop/` 绑定。绑定目录遵循第 10.2 节的规则。Go 包解析使用 `GOWORK=off`，不联网下载依赖，也不启动应用。仅靠 `go.work` 才能解析的依赖可能导致离线检查失败。加上 `--strict` 会将未用 `aop.Require` 保护的 `optional_binding` 警告升级为错误：
+
+| JSON 字段 | 如何判断 |
+| --- | --- |
+| `compile_checked` | 为 `false` 时说明编译期分析未完成，应先修复报错再重查，不要把空数组当作没有绑定 |
+| `compile` | 按目标列出编译期切面，`file` 和 `line` 指向绑定位置，`required` 表示是否由 `aop.Require` 保护 |
+| `diagnostics` | 包含 `level`、`code` 和 `message`。默认模式允许警告通过，有错误时 `ok` 为 `false` 并以非零状态退出 |
+
+### 14.3 常见编译期报错速查
+
+| 报错关键词 | 原因与处理 |
+| --- | --- |
+| `missing parameter "x"` | 目标没有名为 `x` 的非空白参数；核对原函数参数名（区分大小写） |
+| `parameter "x" has type A, got B; use aop.Arg[A]` | 泛型类型实参须与目标精确一致（具名类型与底层类型不同）；按建议修改 |
+| `result N has type A, got B; use aop.Result[A]` | 结果类型不匹配；按当前文件作用域给出的建议修改 |
+| `business result N is out of range` / `requires a business result` | 下标越界或目标只有末尾 `error`（`error` 由 `Proceed()` 返回，不占下标） |
+| `legacy aop.Bind` 等旧版声明错误 | 核对 CLI、应用随附的 HF 源码和模块版本，按[迁移指南](aop-migration.md#从旧版编译期-aop-升级)成套更新 |
+| `cannot defer SetResult` / `cannot defer Proceed` | `defer`（含其调用的同包 helper）只能读 `Point`，不能写或委托 |
+| `Point access must be synchronous` / `cannot store Point` | 存在 `go` 异步使用或向非局部变量存储；先同步取出值再传普通变量 |
+| `nil aspect <name>` / `nil annotation provider <name>` | 包初始化阶段传入了 `nil` 切面指针或 `nil` 动态注解函数；检查初始化顺序 |
+| `required weaving was not applied` | 使用了原生 `go test`/`go build` 运行含 `aop.Require` 的包；改用 `hf test`/`hf go`/`hf build` |
+
+从 `//hyperf:weave` 或旧版编译期 `aop`（`Bind`/`Before`/`Around`）升级的项目，请直接参阅[迁移指南](aop-migration.md)。

@@ -2,13 +2,150 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`aspect`](#aspect) · [`aop`](#aop) · [`weaving`](#weaving)
+编译期 AOP：[`aop`](#aop) · [`aop/aoptest`](#aopaoptest) · [`aop/runtime`](#aopruntime)
+
+代码生成式切面：[`aspect`](#aspect) · [`weaving`](#weaving)
+
+## aop
+
+`github.com/hyperf/hf/aop` · [源码](https://github.com/hyperf/hf/tree/main/aop)
+
+在目标所在包的顶层 `var _ = ...` 声明中用 `Weave` 绑定切面或注解，或用 `OnAnnotation[A]` 注册注解监听器。需要无侵入织入第三方模块时，将绑定放在应用根目录的 `.hf/aop/<import-path>/bind.go`。通过 `hf test`、`hf go run`、`hf go build` 或 `hf build` 完成编译期织入。关键切面用 `Require` 包装，未织入时会在包初始化阶段 panic（原生 Go 忽略 `.hf/aop/`，外部 `Require` 仅在走 HF 工具链或 `hf aop check` 时生效）。
+
+- 唯一切面契约：`Aspect` 接口只含 `Process(ctx context.Context, p Point) error`，普通函数用 `Func` 适配。结构体内嵌入 `RequireContext` 或 `RequireError` 可在类型级声明签名约束，也可在 `Weave` / `OnAnnotation` 中使用 `WithRequireContext()` / `WithRequireError()`。
+- 选择器与优先级：`Weave` 接受函数、方法表达式（如 `(*Reader).Read`）、精确泛型实例（如 `Load[int]`、`(*Store[int]).At[string]`）或 `Match(...).Exclude(...)`。`WithPriority` 接受编译期 `int` 常量（默认 `0`，数值大者在外层；同优先级按声明与文件序稳定排序）。
+- 结构体注解与监听：`WithAnnotation` 接受具名非切面结构体值或动态提供者（`func() A`、`func(Meta) A`），目标声明上方也可用 `//hyperf:annotation` 附着常量字段注解。`OnAnnotation[A]` 将注解与切面解耦，支持跨包监听。
+- `Point` 访问器：切面体内直接用法、局部别名、立即闭包、同包静态辅助函数和 Aspect 自身方法留在**零分配快路径**并接受编译期强校验；同步跨包函数、接口、回调、非常量参数名/下标自动仅对该层降档为全量槽位（动态注解按需惰性求值）。捕获 `Point` 的回调必须能证明同步执行。禁止 `go` 异步使用、`defer` 写入或委托，以及切面返回后复用。
+
+| 目的 | 操作与语义 |
+| --- | --- |
+| 元信息与接收者 | `p.Meta()` 返回目标包、接收者、方法名与 `HasContext`/`HasError`；`Receiver[T](p)` 取精确接收者或它实现的接口 |
+| 读写参数 | `Arg[T](p, name)` 读取具名参数（变参为切片 `[]T`）；`SetArg(p, name, value)` 修改本层参数，对后续各轮 `Proceed` 生效 |
+| 委托与上下文 | `p.Proceed()` 用本层默认参数与上下文执行下一层，可在同步循环中串行重试；`p.ProceedContext(ctx)` 仅覆盖本轮上下文（`nil` 时当轮用 `context.Background()`） |
+| 读写业务结果 | `Result[T](p, index...)` 默认读第 0 项，返回 `(value, written)` 区分未写与显式零值；`SetValue(p, value)` 写第 0 项，`SetResult(p, index, value)` 写指定项。两个写入函数均无返回值，末尾 `error` 不占下标 |
+| 读取注解 | `Annotation[A](p)` 返回 `(value, present)`，未绑定时返回 `(zero, false)` |
+
+完整设计与实战示例见[编译期 AOP 手册（`aop`）](../../core/aop.md)。
+
+### 声明绑定与注解监听
+
+~~~text
+func Match(patterns ...string) Matcher
+func OnAnnotation[A any](aspect Aspect, opts ...weaveOption) annotationRule
+func Require(rules ...rule) rule
+func Weave[T any](target T, opts ...weaveOption) rule
+func WithAnnotation(annotations ...any) weaveOption
+func WithAspect(aspects ...Aspect) weaveOption
+func WithPriority(priority int) weaveOption
+func WithRequireContext() weaveOption
+func WithRequireError() weaveOption
+
+type Aspect interface{Process(ctx context.Context, p Point) error}
+
+type Func func(ctx context.Context, p Point) error
+    func (Func).Process(ctx context.Context, p Point) error
+
+type Matcher struct
+    func (Matcher).Exclude(patterns ...string) Matcher
+
+type Meta = aop/runtime.Meta
+
+type Point = aop/runtime.Point
+
+type RequireContext struct
+
+type RequireError struct
+
+type UnhandledError = aop/runtime.UnhandledError
+~~~
+
+### 访问调用参数、结果与注解
+
+~~~text
+func Annotation[A any](p Point) (A, bool)
+func Arg[T any](p Point, name string) T
+func Receiver[T any](p Point) T
+func Result[T any](p Point, index ...int) (T, bool)
+func SetArg[T any](p Point, name string, value T)
+func SetResult[T any](p Point, index int, value T)
+func SetValue[T any](p Point, value T)
+~~~
+
+## aop/aoptest
+
+`github.com/hyperf/hf/aop/aoptest` · [源码](https://github.com/hyperf/hf/tree/main/aop/aoptest)
+
+用于在不经过编译期织入的普通 `go test` 中独立单测切面逻辑。`Run` 构造真实运行时帧执行 `aspect.Process(ctx, p)`，并在返回后自动关闭帧，适合快速覆盖分支、重试、短路和错误传播。但单测不会执行编译期静态检查（如 `defer aop.SetResult` 或参数签名不匹配），真实织入行为仍需通过 `hf test` 验证。
+
+`WithArg("ctx", &arg)` 绑定的参数与传给 `Run` 的上下文相互独立。模拟时，`ProceedContext(c)` 只对本次调用生效，下一次 `Proceed()` 仍传入 `Run` 的上下文。若切面用 `SetArg` 改写了目标的上下文首参，请用真实织入测试确认下游收到的值。
+
+~~~text
+func Run(ctx context.Context, aspect aop.Aspect, opts ...Option) error
+func WithAnnotation[A any](value A) Option
+func WithArg[T any](name string, ptr *T) Option
+func WithMeta(m aop.Meta) Option
+func WithProceed(fn func(context.Context) error) Option
+func WithReceiver(recv any) Option
+func WithResult[T any](index int, ptr *T) Option
+
+type Option func(*config)
+~~~
+
+## aop/runtime
+
+`github.com/hyperf/hf/aop/runtime` · [源码](https://github.com/hyperf/hf/tree/main/aop/runtime)
+
+连接 HF 生成的织入包装与业务切面。应用源码应导入 `github.com/hyperf/hf/aop`，无需直接依赖此包。`Start`、`StartFull` 与 `StartContext` 返回按值传递的 `Frame`，调用方须在同帧内 `defer f.Close()`，保证快路径将状态留在栈上。`Close()` 会清空底层引用并立即作废 `Point`，切面返回后继续访问或重入委托会明确 panic。
+
+~~~text
+func Ann[A any](value A) Slot
+func Annotation[A any](p Point) (A, bool)
+func Arg[T any](p Point, name string) T
+func Background() GeneratedContext
+func Input[T any](name string, ptr *T) Slot
+func Output[T any](index int, ptr *T) Slot
+func Receiver[T any](p Point) T
+func Result[T any](p Point, index []int) (T, bool)
+func SetArg[T any](p Point, name string, value T)
+func SetResult[T any](p Point, value T, index []int)
+func Start(meta *Meta, written []bool, call func() error, slots ...Slot) Frame
+func StartContext(meta *Meta, recv any, written []bool, ctx *context.Context, call func(context.Context) error, slots ...Slot) Frame
+func StartFull(meta *Meta, recv any, written []bool, call func() error, ctx context.Context, callCtx func(context.Context) error, slots ...Slot) Frame
+
+type Frame struct
+    func (Frame).Close()
+    func (Frame).Point() Point
+
+type GeneratedContext = context.Context
+
+type Meta struct
+    field Meta.HasContext bool
+    field Meta.HasError bool
+    field Meta.Method string
+    field Meta.Package string
+    field Meta.Receiver string
+
+type Point struct
+    func (Point).Meta() Meta
+    func (Point).Proceed() error
+    func (Point).ProceedContext(ctx context.Context) error
+
+type Slot struct
+
+type UnhandledError struct
+    field UnhandledError.Err error
+    field UnhandledError.Meta Meta
+    func (UnhandledError).Error() string
+    func (UnhandledError).Unwrap() error
+~~~
+
+---
 
 ## aspect
 
 `github.com/hyperf/hf/aspect` · [源码](https://github.com/hyperf/hf/tree/main/aspect)
 
-给显式的 `Method` 入口加环绕逻辑时，多个参数或结果可合并为结构体。调用方必须使用返回的入口，直接调用原函数会绕过切面。[显式调用链示例](../../core/aop.md#显式声明一条调用链)展示了如何把入口绑定到接收者。
+给显式的 `Method` 入口加环绕逻辑时，多个参数或结果可合并为结构体。调用方必须使用返回的入口，直接调用原函数会绕过切面。[显式调用链示例](../../core/aspect.md#显式声明一条调用链)展示了如何把入口绑定到接收者。
 
 | 调用 | 执行方式 |
 | --- | --- |
@@ -35,121 +172,6 @@ type Rule[In any, Out any] struct
     field Rule.Priority int
 ~~~
 
-## aop
-
-`github.com/hyperf/hf/aop` · [源码](https://github.com/hyperf/hf/tree/main/aop)
-
-在包级声明中用 `Bind` 把当前包的函数或方法表达式与切面关联。通过 `hf go test`、`hf go build` 或 `hf build` 验证实际织入。关键权限检查可用 `Require` 包住绑定，未织入时会在包初始化阶段触发 panic。`BindWithContext` 额外要求所有目标的首个参数为 `context.Context`。
-
-- `Match("Reader.Read*").Exclude("Reader.ReadPublic")` 批量选取方法并排除例外。每个匹配模式都要命中目标，`Exclude` 只作用于紧邻的 `Match`。
-- `Before` 在下一层之前运行，返回错误可阻止进入业务。`Around` 通过强类型的 `next` 或通用的 `Point` 决定是否继续。优先级默认 0，数值越大越先进入。同优先级按编译输入的声明顺序执行。
-- `Hook.With` 传入具名常量，`WithFunc` 传入无参函数，`WithMetaFunc` 传入接收 `Meta` 的函数。普通值参数在进入切面时求值，`Lazy[T]` 可在切面中按需读取。`LazyOf` 包装的函数每次 `Get` 都会重新执行，`LazyValue` 则返回给定值。
-- `Annotate[A]` 将注解类型与切面关联。`AnnotationSpec.With` 绑定静态注解值，`WithFunc` 和 `WithMetaFunc` 在调用时提供值。`Tag` 只附加元数据。切面中用 `Annotation[A]` 查询值和存在标记。
-
-`Point` 只在当前切面内同步使用，复制后仍共享一次委托机会。以缓存命中为例，先用 `Arg` 读取商品 ID，命中时用 `return aop.Return(p, item, nil)` 提前返回，未命中才调用 `p.Proceed()`。多结果目标短路时必须写齐全部业务值。
-
-| 目的 | 操作与错误 |
-| --- | --- |
-| 查看目标和入参 | `Meta` 给出原始包、接收者和方法名，`Receiver[T]` 取接收者。`Arg[T]` 按参数名和类型取值，`SetArg` 只能在委托之前调用，否则返回 `ErrStarted`。 |
-| 继续调用 | `Proceed` 沿用当前上下文，`ProceedContext` 替换它。无上下文的目标不能使用后者，底层对应 `ErrNoContext`。二次委托返回 `ErrNextCalled`。 |
-| 查看或修改返回值 | `Result` 和 `SetResult` 按从 0 开始的序号访问业务结果，末尾的错误不占序号。单值可用 `Value` 和 `SetValue`。写入时槽位缺失或类型不符会返回 `ErrBinding`。 |
-| 处理错误 | `Error` 读取下游或显式设置的错误，`SetError` 覆盖，`ClearError` 清除。切面显式返回的非空错误优先。成功返回前缺少业务结果会触发 `ErrMissingResult`。 |
-
-生成代码通过 `Input`、`Output` 和 `Ann` 构造 `Slot`。根据目标是否带上下文、切面是否返回错误，选择 `Invoke`、`InvokeContext`、`InvokeVoid` 或 `InvokeContextVoid`。`Gate.Enter` 至多成功一次，`Close` 禁止后续委托。`PointFrame` 只能用一次，不要池化复用。切面结束后继续委托或写入会返回 `ErrExpired`。完整代码见[编译期 AOP 示例](../../core/aop-examples.md)。
-
-### 声明切面与注解
-
-~~~text
-func Ann[A any](value A) Slot
-func Annotate[A any](hooks ...Hook) AnnotationSpec[A]
-func Annotation[A any](p Point) (A, bool)
-func Around[F any](fn F, priority ...int) Hook
-func Before[F any](fn F, priority ...int) Hook
-func BindWithContext[T any](target T, hooks ...Hook) Binding
-func Bind[T any](target T, hooks ...Hook) Binding
-func LazyOf[T any](fn func() T) Lazy[T]
-func LazyValue[T any](v T) Lazy[T]
-func Match(patterns ...string) Binding
-func Require(binding Binding) Binding
-func Tag[A any](value A) Hook
-
-type Advice func(context.Context, Point) error
-
-type AnnotationSpec[A any] struct
-    func (AnnotationSpec[A]).With(value A) Hook
-    func (AnnotationSpec[A]).WithFunc(fn func() A) Hook
-    func (AnnotationSpec[A]).WithMetaFunc(fn func(Meta) A) Hook
-
-type Binding struct
-    func (Binding).Exclude(patterns ...string) Binding
-
-type Hook struct
-    func (Hook).With(name string, value any) Hook
-    func (Hook).WithFunc(name string, fn any) Hook
-    func (Hook).WithMetaFunc(name string, fn any) Hook
-
-type Lazy[T any] struct
-    func (Lazy[T]).Get() T
-
-type Meta struct
-    field Meta.Method string
-    field Meta.Package string
-    field Meta.Receiver string
-
-type Next func(context.Context) error
-~~~
-
-### 访问调用参数与返回值
-
-~~~text
-var ErrBinding error
-var ErrExpired error
-var ErrMissingResult error
-var ErrNextCalled error
-var ErrNoContext error
-var ErrStarted error
-
-func Arg[T any](p Point, name string) (T, bool)
-func ClearError(p Point) error
-func Error(p Point) error
-func Receiver[T any](p Point) (T, bool)
-func Result[T any](p Point, index int) (T, bool)
-func Return[T any](p Point, value T, err error) error
-func SetArg[T any](p Point, name string, value T) error
-func SetError(p Point, err error) error
-func SetResult[T any](p Point, index int, value T) error
-
-type Point struct
-    func (Point).Meta() Meta
-    func (Point).Proceed() error
-    func (Point).ProceedContext(ctx context.Context) error
-~~~
-
-### 生成代码使用的接口
-
-~~~text
-func Input[T any](name string, ptr *T) Slot
-func Invoke(meta Meta, recv any, written []bool, advice func(Point) error, next func() error, slots ...Slot) error
-func InvokeContext(ctx context.Context, meta Meta, recv any, written []bool, advice Advice, next Next, slots ...Slot) error
-func InvokeContextVoid(ctx context.Context, meta Meta, recv any, written []bool, advice func(context.Context, Point), next Next, slots ...Slot) error
-func InvokeVoid(meta Meta, recv any, written []bool, advice func(Point), next func() error, slots ...Slot) error
-func Output[T any](index int, ptr *T) Slot
-func SetValue[T any](p Point, value T) error
-func Value[T any](p Point) (T, bool)
-
-type Gate struct
-    func (*Gate).Close()
-    func (*Gate).Enter() bool
-
-type PointFrame struct
-    func (*PointFrame).Invoke(meta *Meta, recv any, written []bool, advice func(Point) error, next func() error, slots ...Slot) error
-    func (*PointFrame).InvokeContext(ctx context.Context, meta *Meta, recv any, written []bool, advice Advice, next Next, slots ...Slot) error
-    func (*PointFrame).InvokeContextVoid(ctx context.Context, meta *Meta, recv any, written []bool, advice func(context.Context, Point), next Next, slots ...Slot) error
-    func (*PointFrame).InvokeVoid(meta *Meta, recv any, written []bool, advice func(Point), next func() error, slots ...Slot) error
-
-type Slot struct
-~~~
-
 ## weaving
 
 `github.com/hyperf/hf/weaving` · [源码](https://github.com/hyperf/hf/tree/main/weaving)
@@ -158,7 +180,7 @@ type Slot struct
 
 `Inspect` 需要同一构建环境下 `go list` 给出的当前包 `GoFiles` 文件名列表。它在内存中核对拟生成的包装，`Bindings` 按执行顺序记录目标、切面、优先级和私有方法的位置。`State` 为 `none` 表示没有声明或产物，`current` 表示一致，`missing` 表示缺失，`stale` 表示内容过期或文件未参与本次构建，`orphan` 表示只剩产物。
 
-`CheckComponent` 在宿主模块 `root` 解析依赖，核对组件目录 `dir` 的包装与传入的活动文件。它不会写入依赖目录，缺失或过期时应回组件仓库重新生成。另见[检查切面与包装文件](../../core/aop.md#检查切面与包装文件)。
+`CheckComponent` 在宿主模块 `root` 解析依赖，核对组件目录 `dir` 的包装与传入的活动文件。它不会写入依赖目录，缺失或过期时应回组件仓库重新生成。另见[检查包装文件](../../core/aspect.md#检查包装文件)。
 
 ~~~text
 func CheckComponent(root string, dir string, files []string) error
