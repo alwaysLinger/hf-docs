@@ -56,12 +56,15 @@
 | `scout` | [`elasticsearch/projection`](orm.md#elasticsearchprojection) | `projection.Projector`、`projection.Change`、`*projection.Failed` |
 | `session` | [`web/session`](http.md#websession) | `session.New`、`*session.Manager` |
 | `provider` | [`config/provider`](configuration.md#configprovider) | `provider.AssembleContext`、`provider.Component` |
+| `modelcache` | [`orm/modelcache`](cache.md#ormmodelcache) | `modelcache.New`、`modelcache.NewInvalidations` |
 
 在应用副本中[核对并更新实际依赖](#确认应用实际使用的版本)，同步修改业务代码、组件和测试中的导入与调用。将 `viewengine.Blade(files)` 改为 `blade.New(files)`。同一文件还要使用标准库 `encoding/json` 时，用 `import hfjson "github.com/hyperf/hf/codec/json"` 区分两个包。
 
 原先在同一文件中使用 `data.Within` 和 `data.Record` 时，分别改为 `transaction.Within` 和 `orderstore.Record`。事务的 `State`、`Hook`、四个状态常量及回调参数也统一从 `database/transaction` 引用。订单示例沿用原有的表结构、Redis 键和 `order.changed` v1 消息格式。仅用事务的应用无需导入订单包。原来靠导入 `data` 或 `async` 间接注册 MySQL 驱动的应用，要[显式选择驱动](../../data/database.md#选择事务包与驱动)。
 
 本地缓存与 Redis 缓存可以并用。把进程内缓存的创建和类型改为 `lru.New` 和 `*lru.Cache`，保留 Redis 的 `cache.New` 和 `*cache.Store`。使用 `--require` 时，固定的模块版本必须提供所用的新包。
+
+使用[模型缓存](../../data/cache.md#需要缓存完整模型时)的应用将导入改为 `github.com/hyperf/hf/orm/modelcache`。包名仍为 `modelcache`，原有调用不变。沿用原来的 Redis 命名空间、缓存键和失效补偿表，让待处理记录继续生效。
 
 随包迁移的具名类型会变更身份。例如，`reflect.TypeFor[httpserver.HTTPTimeouts]().PkgPath()` 现在返回 `github.com/hyperf/hf/httpserver`。如果应用按反射得到的包路径查找类型，请更新对应的键。
 
@@ -73,7 +76,7 @@
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF 4796724 的公开声明](https://github.com/hyperf/hf/blob/479672468f1c9db53d8f56c028ff72b00ea9af20/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF fd4cb15 的公开声明](https://github.com/hyperf/hf/blob/fd4cb15e6028d173ca00fb6986dd151b171f3ec9/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
@@ -146,9 +149,9 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`kernel`](application.md#kernel) | 装配应用、解析命令和管理生命周期 | 应用与生命周期 |
 | [`logger`](telemetry.md#logger) | 配置具名日志通道和字段脱敏 | 日志、指标与追踪 |
 | [`macro`](context.md#macro) | 按名称注册和调用强类型扩展函数 | 上下文、事件与并行任务 |
-| [`modelcache`](cache.md#modelcache) | 缓存模型并补偿失效操作 | 缓存与存储 |
 | [`openapi`](contracts.md#openapi) | 按服务生成 OpenAPI 3.0.3 文档 | 资源、模板与接口描述 |
 | [`orm`](orm.md#orm) | 跟踪模型变更、批量加载关联与统计 | ORM 与索引 |
+| [`orm/modelcache`](cache.md#ormmodelcache) | 缓存模型并补偿失效操作 | 缓存与存储 |
 | [`pipeline`](context.md#pipeline) | 串联处理步骤 | 上下文、事件与并行任务 |
 | [`poolguard`](database.md#poolguard) | 运行 MySQL 本地诊断与旧版租户回调 | 数据库与事务 |
 | [`poolguard/mysqlsession`](database.md#poolguardmysqlsession) | 在一次回调内设置并清理 MySQL 租户变量 | 数据库与事务 |
