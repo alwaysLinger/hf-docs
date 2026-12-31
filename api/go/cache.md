@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`components/redis`](#componentsredis) · [`cache`](#cache) · [`cache/lru`](#cachelru) · [`modelcache`](#modelcache) · [`counter`](#counter) · [`filesystem`](#filesystem)
+[`components/redis`](#componentsredis) · [`cache`](#cache) · [`cache/lru`](#cachelru) · [`orm/modelcache`](#ormmodelcache) · [`counter`](#counter) · [`filesystem`](#filesystem)
 
 ## components/redis
 
@@ -106,11 +106,13 @@ type Cache struct
     func (*Cache).Set(key string, value []byte)
 ~~~
 
-## modelcache
+## orm/modelcache
 
-`github.com/hyperf/hf/modelcache` · [源码](https://github.com/hyperf/hf/tree/main/modelcache)
+`github.com/hyperf/hf/orm/modelcache` · [源码](https://github.com/hyperf/hf/tree/main/orm/modelcache)
 
-`New` 接收 Redis 缓存、至少 1 毫秒的有效期、从模型提取 ID 的函数和从 ID 生成缓存键的函数。模型必须能通过 JSON 无损还原所需字段。不同租户、字段投影和可见范围应使用不同的键或命名空间。
+使用[模型缓存](../../data/cache.md#需要缓存完整模型时)需要完整框架模块。仅使用 [`orm`](orm.md#orm) 无需引入 Redis。
+
+`modelcache.New` 接收 Redis 缓存、至少 1 毫秒的有效期、从模型提取 ID 的函数和从 ID 生成缓存键的函数。模型必须能通过 JSON 无损还原所需字段。不同租户、字段投影和可见范围应使用不同的键或命名空间。
 
 `Find` 命中时直接解码，未命中时只从主库加载并回填。若加载或解码得到的 ID 与请求不符，返回 `ErrIdentity`。事务内、已切回主库的会话及按 GTID 定位的会话会跳过 Redis，直接用会话的 `Reader()` 查询。`Forget` 按 ID 删除缓存，`AfterCommit` 可用作 ORM 的提交后回调。
 

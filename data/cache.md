@@ -238,7 +238,9 @@ go run . products title
 
 ## 需要缓存完整模型时
 
-完整框架模块提供 `github.com/hyperf/hf/modelcache`，默认离线模板未内嵌该包。模型必须能无损地进行 JSON 编解码。调用 `modelcache.New` 时传入存储、有效期、主键提取函数和缓存键构造函数。
+要按主键缓存完整模型，请导入 `github.com/hyperf/hf/orm/modelcache`。CLI 随附运行时不包含这个子包，即使启用了 ORM 和缓存也需要[使用提供该包的完整框架模块](../quick-start/install.md#按提交安装)。
+
+用 [`modelcache.New`](../api/go/cache.md#ormmodelcache) 创建模型缓存，依次传入 `*cache.Store`、有效期、主键提取函数和缓存键构造函数。模型必须能通过 JSON 无损还原所需字段。
 
 搭配[数据库会话](database.md#连接池和读写分离)时，普通会话缓存未命中，`Model.Find` 会从主库回填并核对主键。事务中的会话、提交后固定读主库的会话以及带 GTID 位置的会话会绕过共享缓存。`Model.AfterCommit` 可接到 ORM 的同名回调，`Forget` 可补做单条缓存删除。
 
