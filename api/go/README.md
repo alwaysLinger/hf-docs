@@ -16,12 +16,14 @@
 | 想做什么 | 推荐入口 | 容易混淆的地方 |
 | --- | --- | --- |
 | 启动应用或托管已有监听器 | [`kernel`](application.md#kernel) 负责装配与运行，[`httpserver`](application.md#httpserver) 负责 HTTP 监听和关闭 | 项目创建用根包 `hf`。路由和响应在 `web`。 |
-| 合并配置或注册服务 | [`provider`](configuration.md#provider) 合并配置，[`di`](configuration.md#di) 注册类型和管理生命周期 | 可在调用文件中使用别名 `configprovider`。`Assemble` 会拒绝 `dependencies` 等可执行配置。 |
+| 合并配置或注册服务 | [`config/provider`](configuration.md#configprovider) 合并配置，[`di`](configuration.md#di) 注册类型和管理生命周期 | 包名是 `provider`。注册服务的 `di.Provider` 不参与配置合并。 |
 | 读写一份 JSON 文档 | [`codec/json`](utilities.md#codecjson) 提供 `json.Encode` 和 `json.Decode[T]` | 与标准库 `encoding/json` 同时使用时，把 HF 包导入为 `hfjson`。 |
 | 迁移 Blade 模板 | [`blade.New`](contracts.md#viewblade) 转换受支持的语法，返回 `*view.Renderer` | 只接收可信模板，不执行 PHP。原生 Go HTML 模板直接用 `view.New`。 |
 | 读写 RPC 帧 | [`rpc/wire`](rpc.md#rpcwire) 处理长度帧和多路复用 | 顺序调用和带通道 ID 的多路复用要选择对应的帧格式。 |
 | 生成接口文档 | [`openapi.Generate`](contracts.md#openapi) | 使用显式声明生成 OpenAPI 3.0.3。 |
 | 计数 | [`counter.Local` 与 `counter.NewShared`](cache.md#counter) | 前者为进程内计数，后者借用 Redis 客户端。 |
+| 保存浏览器会话 | [`web/session`](http.md#websession) 用 Redis 存放会话字段 | 需要完整模块。仅使用 `web` 无需引入 Redis。 |
+| 将商品变更写入搜索索引 | [`elasticsearch/projection`](orm.md#elasticsearchprojection) 处理外部版本、删除标记和提交后写入 | 直接操作索引可使用 [`elasticsearch`](orm.md#elasticsearch)。 |
 | 缓存商品标题 | 单进程用 [`cache/lru`](cache.md#cachelru)，多实例共用 [`cache.Store`](cache.md#cache) | 前者只依赖标准库，后者需要 Redis。 |
 | 操作数据库 | [`database/transaction`](database.md#databasetransaction) 负责事务，[`poolguard/mysqlsession`](database.md#poolguardmysqlsession) 临时设置 MySQL 会话变量 | 驱动由应用选择。`poolguard.Probe` 只在隔离环境使用。 |
 | 调度和投递 | 进程内任务用 `task`，跨进程投递看 [`queue`](queue.md#queue)，定时触发用 `schedule` | [`queue/redisjob`](queue.md#queueredisjob) 用 Redis 保存任务状态，投递票据时需另选驱动。 |
@@ -29,7 +31,7 @@
 | 按名称调用扩展函数 | [`macro.Registry`](context.md#macro) 在运行时注册和查找函数 | 每个注册表单独保存扩展，共享时传递同一个指针。 |
 | 为方法增加切面 | `aspect.Bind` 直接返回可调用的方法，`aop.Bind` 是编译期标记 | [核对构建方式](../../core/aop.md)，避免漏掉织入步骤。 |
 
-主线 CLI 的随附运行时默认包含 `codec/json`、`macro`、`view/blade`、`rpc/wire`、`openapi`、`httpserver`、`database/transaction`、`poolguard/mysqlsession` 和 `cache/lru`。选择 `--with redis`、`--with cache`、`--with queue`、`--with schedule` 或 `--preset service` 时，运行时还包括 `counter`。其中后三种选项启用队列，并提供 `queue/redisjob`。
+主线 CLI 的随附运行时默认包含 `codec/json`、`macro`、`view/blade`、`rpc/wire`、`openapi`、`httpserver`、`database/transaction`、`poolguard/mysqlsession`、`cache/lru`、`config/provider`、`elasticsearch` 和 `elasticsearch/projection`。选择 `--with redis`、`--with cache`、`--with queue`、`--with schedule` 或 `--preset service` 时，运行时还包括 `counter`。其中后三种选项启用队列，并提供 `queue/redisjob`。
 
 同一文件需要运行时和组件配置时，为组件使用明确的导入别名，例如 `dbcomponent "github.com/hyperf/hf/components/database"`。这样 `dbcomponent.Options` 和 `database.Session` 可以共用。其余可按需使用 `queuecomponent`、`rediscomponent`、`sentrycomponent`。若同时使用原生 gRPC 与 HF，保留 `grpc.Server`，把 `github.com/hyperf/hf/grpc` 导入为 `hfgrpc`。组件发现所用的 `//hyperf:component` 空白导入仍需保留。
 
@@ -51,6 +53,9 @@
 | `data` 中的订单存储接口 | [`interop/orderstore`](database.md#interoporderstore) | `orderstore.Open`、`orderstore.Record` |
 | `async` | [`interop/orderqueue`](queue.md#interoporderqueue) | `orderqueue.Queue`、`orderqueue.Decode` |
 | `cache.NewLocal`、`*cache.Local` | [`cache/lru`](cache.md#cachelru) | `lru.New(capacity, ttl)`、`*lru.Cache` |
+| `scout` | [`elasticsearch/projection`](orm.md#elasticsearchprojection) | `projection.Projector`、`projection.Change`、`*projection.Failed` |
+| `session` | [`web/session`](http.md#websession) | `session.New`、`*session.Manager` |
+| `provider` | [`config/provider`](configuration.md#configprovider) | `provider.AssembleContext`、`provider.Component` |
 
 在应用副本中[核对并更新实际依赖](#确认应用实际使用的版本)，同步修改业务代码、组件和测试中的导入与调用。将 `viewengine.Blade(files)` 改为 `blade.New(files)`。同一文件还要使用标准库 `encoding/json` 时，用 `import hfjson "github.com/hyperf/hf/codec/json"` 区分两个包。
 
@@ -60,13 +65,15 @@
 
 随包迁移的具名类型会变更身份。例如，`reflect.TypeFor[httpserver.HTTPTimeouts]().PkgPath()` 现在返回 `github.com/hyperf/hf/httpserver`。如果应用按反射得到的包路径查找类型，请更新对应的键。
 
-配置提供器和切面的公开导入仍用 [`provider`](configuration.md#provider) 和 [`aop`](aop.md#aop)。使用编译期绑定的应用，升级后按[构建说明](../../core/aop.md)重新构建。
+[同步搜索索引](../../data/orm.md#提交后更新-elasticsearch-索引)时，把 `scout.Engine` 等类型改为 `projection.Engine`。仅迁移包名时保留原有的索引别名、版本号和删除标记。迁移 [`web/session`](../../web/request.md#用-redis-保存会话) 时，保持 Cookie 名、Redis 实例和命名空间不变。该包与 `config/provider` 的默认包名分别仍是 `session` 和 `provider`。
 
-部分诊断信息的前缀也会变化，例如 `json:`、`macro:`、`lru:` 和 `redisjob:`。业务逻辑应优先用 `errors.Is(err, macro.ErrMissing)` 等方式判断已公开的错误。检查依赖错误文本的测试和日志规则，运行 `hf generate .` 重新生成装配，再用 `hf check .` 和[应用测试](../../quick-start/testing.md)核对依赖和业务行为。
+当前 CLI 生成的装配会导入 `config/provider`，即使应用没有自己声明配置提供器。升级前先[匹配工具与运行时](../../quick-start/install.md#匹配工具与运行时)，保留组件发现所用的空白导入，用 `hf generate .` 更新 `wired/`。公开切面包仍为 [`aop`](aop.md#aop)。使用编译期绑定的应用，升级后按[构建说明](../../core/aop.md)重新构建。
+
+部分诊断信息的前缀也会变化，例如 `json:`、`macro:`、`lru:`、`redisjob:` 和 `projection:`。业务逻辑应优先用 `errors.Is(err, macro.ErrMissing)` 等方式判断已公开的错误。检查依赖错误文本的测试和日志规则，运行 `hf generate .` 重新生成装配，再用 `hf check .` 和[应用测试](../../quick-start/testing.md)核对依赖和业务行为。
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF 6d4794d 的公开声明](https://github.com/hyperf/hf/blob/6d4794d1e31d71ed0ca9b93be002eddef8a8156b/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 4796724 的公开声明](https://github.com/hyperf/hf/blob/479672468f1c9db53d8f56c028ff72b00ea9af20/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
@@ -110,6 +117,7 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`components/redis`](cache.md#componentsredis) | 装配单机或集群客户端 | 缓存与存储 |
 | [`components/sentry`](sentry.md#componentssentry) | 按配置启用上报组件 | Sentry 异常上报 |
 | [`config`](configuration.md#config) | 加载配置、合并来源和解码选项 | 配置与容器 |
+| [`config/provider`](configuration.md#configprovider) | 装配应用与组件配置 | 配置与容器 |
 | [`configcenter`](configuration.md#configcenter) | 订阅配置、保留历史和处理冲突 | 配置与容器 |
 | [`constants`](utilities.md#constants) | 将业务码映射到翻译键 | 集合与常用工具 |
 | [`contextx`](context.md#contextx) | 存取、复制与隔离上下文值 | 上下文、事件与并行任务 |
@@ -120,6 +128,7 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`di`](configuration.md#di) | 绑定服务、延迟解析和作用域清理 | 配置与容器 |
 | [`discovery`](discovery.md#discovery) | 服务注册、节点解析与快照更新 | 服务发现与治理 |
 | [`elasticsearch`](orm.md#elasticsearch) | 调用搜索接口并检查批量写入结果 | ORM 与索引 |
+| [`elasticsearch/projection`](orm.md#elasticsearchprojection) | 将模型变更投影到 Elasticsearch 索引 | ORM 与索引 |
 | [`event`](context.md#event) | 注册监听器和分发事件 | 上下文、事件与并行任务 |
 | [`filesystem`](cache.md#filesystem) | 管理文件和存储对象 | 缓存与存储 |
 | [`governance`](discovery.md#governance) | 限流、熔断与重试策略 | 服务发现与治理 |
@@ -144,7 +153,6 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`poolguard`](database.md#poolguard) | 运行 MySQL 本地诊断与旧版租户回调 | 数据库与事务 |
 | [`poolguard/mysqlsession`](database.md#poolguardmysqlsession) | 在一次回调内设置并清理 MySQL 租户变量 | 数据库与事务 |
 | [`process`](application.md#process) | 管理子进程与退出信号 | 应用与生命周期 |
-| [`provider`](configuration.md#provider) | 装配应用与组件配置 | 配置与容器 |
 | [`queue`](queue.md#queue) | 创建消息、注册处理器与控制重试 | 队列与可靠投递 |
 | [`queue/kafka`](brokers.md#queuekafka) | 按分区消费和移交 Kafka 消息 | 消息代理 |
 | [`queue/nats`](brokers.md#queuenats) | 使用 NATS JetStream 消费与确认 | 消息代理 |
@@ -158,9 +166,7 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`rpc/wire`](rpc.md#rpcwire) | 读写长度帧和带通道 ID 的多路复用帧 | RPC 与传输协议 |
 | [`rpn`](utilities.md#rpn) | 求值十进制后缀表达式 | 集合与常用工具 |
 | [`schedule`](tasks.md#schedule) | 解析计划、补跑与多实例协调 | 定时任务与后台执行 |
-| [`scout`](orm.md#scout) | 将模型变更投影到 Elasticsearch 索引 | ORM 与索引 |
 | [`sentry`](sentry.md#sentry) | 发送异常、事务、日志和指标 | Sentry 异常上报 |
-| [`session`](http.md#session) | 管理会话和 Cookie | HTTP 服务与校验 |
 | [`skills`](application.md#skills) | 读取内嵌的技能文件 | 应用与生命周期 |
 | [`snowflake`](utilities.md#snowflake) | 生成分布式 ID | 集合与常用工具 |
 | [`socketio`](realtime.md#socketio) | 处理 Socket.IO 命名空间、房间与 ACK | 实时连接 |
@@ -178,6 +184,7 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`watcher`](application.md#watcher) | 监听文件变化并重启开发服务 | 应用与生命周期 |
 | [`weaving`](aop.md#weaving) | 生成和核对方法包装文件 | 切面与代码生成 |
 | [`web`](http.md#web) | 注册路由、绑定输入、鉴权、上传与响应 | HTTP 服务与校验 |
+| [`web/session`](http.md#websession) | 用 Redis 和 Cookie 管理会话 | HTTP 服务与校验 |
 | [`websocket`](realtime.md#websocket) | 建立 WebSocket 连接、定向推送和重连 | 实时连接 |
 
 [返回开发手册](../../README.md)

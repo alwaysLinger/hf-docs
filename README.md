@@ -16,7 +16,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | 测试异常路径 | [定位批次失败行](data/orm.md#在测试中批量创建商品) · [模拟出站请求](quick-start/testing.md#验证出站请求和通知) · [核对队列发布次数](services/queue.md#测试队列发布) |
 | 在独立应用里验证缓存、队列、限流、调度和 OpenAPI | [运行组件示例](quick-start/testing.md#运行组件示例) |
 | 诊断环境或在 CI 里处理错误 | [工具链、工作区和 JSON 输出](quick-start/cli.md#环境诊断与-json-输出) |
-| 升级工具或应用 | [更新与回滚 hf](quick-start/cli.md#更新-hf) · [评估应用升级](quick-start/install.md#评估应用升级) · [变更记录](https://github.com/hyperf/hf/blob/main/CHANGELOG.md) |
+| 升级工具或应用 | [更新与回滚 hf](quick-start/cli.md#更新-hf) · [评估应用升级](quick-start/install.md#评估应用升级) · [匹配工具与运行时](quick-start/install.md#匹配工具与运行时) · [变更记录](https://github.com/hyperf/hf/blob/main/CHANGELOG.md) |
 | 迁移旧项目 | [带 `src` 的包路径](quick-start/install.md#从-src-布局迁移) · [旧模块名](quick-start/install.md#从旧模块迁移) · [冒号命令](quick-start/cli.md#多词命令与旧项目升级) |
 | 使用编程助手 | [安装 hf-assistant](quick-start/skills.md) · [离线示例](quick-start/skills.md#按任务查阅离线示例) · [从旧版迁移](quick-start/skills.md#升级与回退) |
 
@@ -26,11 +26,13 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 从[路由](web/routing.md)找到处理函数，沿着[中间件](web/middleware.md)的执行顺序，了解如何[读取请求](web/request.md)、[校验字段](core/validation.md)和[返回响应或错误](web/response.md)。做部分更新时，可[生成 PATCH 请求类型](quick-start/generators.md#生成-patch-请求)，区分[没传字段和显式传入零值](web/request.md#用-patch-区分省略和零值)。
 
+如果要在多次请求间保留用户偏好，可以用 [`web/session` 保存会话](web/request.md#用-redis-保存会话)。这个包需要完整 HF 模块和 Redis。
+
 ## 核心组件
 
 | 开发任务 | 相关章节 |
 | --- | --- |
-| 配置应用，初始化和释放资源 | [配置](core/config.md) · [应用生命周期](core/lifecycle.md) · [启动信号](core/lifecycle.md#迁移已有入口) · [HTTP 时限](core/config.md#设置受管-http-时限) |
+| 配置应用，初始化和释放资源 | [配置](core/config.md) · [配置提供器](core/config.md#选择配置提供器) · [应用生命周期](core/lifecycle.md) · [启动信号](core/lifecycle.md#迁移已有入口) · [HTTP 时限](core/config.md#设置受管-http-时限) |
 | 注册服务、绑定接口、[核对入口依赖](core/di.md#核对入口依赖)、[区分共享与按次实例](core/di.md#区分共享与按次实例) | [依赖注入](core/di.md) · [组件开发](core/components.md) |
 | 在一次调用内传值、并行执行任务 | [调用上下文与并行任务](core/context.md) |
 | 让多个监听器处理同一事件、[选择首次发布的时机](core/events.md#选择首次发布的时机)、[按需构造事件](core/events.md#按需构造事件) | [事件与监听器](core/events.md) |
@@ -41,7 +43,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 [数据库连接、查询与事务](data/database.md)从商品查询讲起，涵盖游标分页、[按主键分批处理](data/database.md#按主键分批处理)、[带条件的局部更新](data/database.md#带条件的局部更新)和读写分离。只需通用事务时，参见[选择事务包与驱动](data/database.md#选择事务包与驱动)。处理批量写入错误时，先[区分局部回滚与事务失效](data/database.md#区分局部回滚与事务失效)，再核对[事务结果](data/database.md#显式事务)。使用多台 MySQL 时，先[配置读写池](data/database.md#配置读写池和建连回退)，再判断[哪些查询能安全地回主库重试](data/database.md#只对可重复的查询回主)。
 
-[模型与 ORM](data/orm.md)介绍[写入与提交事件](data/orm.md#区分已写入和已提交)、关联查询、[按分类统计商品](data/orm.md#按分类统计商品)、部分保存和批量准备测试数据。[数据库迁移](data/migrations.md)介绍如何注册迁移命令，以及如何从现有 MySQL 表生成代码。
+[模型与 ORM](data/orm.md)介绍[写入与提交事件](data/orm.md#区分已写入和已提交)、关联查询、[按分类统计商品](data/orm.md#按分类统计商品)、部分保存和批量准备测试数据。可在[事务提交后更新 Elasticsearch 索引](data/orm.md#提交后更新-elasticsearch-索引)。[数据库迁移](data/migrations.md)介绍如何注册迁移命令，以及如何从现有 MySQL 表生成代码。
 
 [缓存与租约](data/cache.md)涵盖进程内 LRU、Redis 和 Redis Cluster。更新数据库后若删除缓存失败，先看[补偿期间如何读取模型](data/cache.md#补偿期间读取模型)，再按积压量决定是否[为补偿键增加索引](data/cache.md#为补偿键增加索引)。
 
@@ -69,13 +71,13 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | 参考页 | 可以查到什么 |
 | --- | --- |
 | [应用与生命周期](api/go/application.md) | 用 `kernel` 装配和运行应用，或用 [`httpserver`](api/go/application.md#httpserver) 托管 HTTP 监听器并安排停机。 |
-| [配置与容器](api/go/configuration.md) | 区分配置加载、动态更新和依赖的有效期。 |
+| [配置与容器](api/go/configuration.md) | 用 [`config/provider`](api/go/configuration.md#configprovider) 合并配置，区分配置加载、动态更新和依赖的有效期。 |
 | [上下文、事件与并行任务](api/go/context.md) | 传递请求状态、调度有关联的任务、组合处理步骤，或用 [`macro`](api/go/context.md#macro) 注册扩展函数。 |
 | [切面与代码生成](api/go/aop.md) | 选择显式调用链、编译期绑定或生成包装方法。 |
 | [HTTP 服务与校验](api/go/http.md) | 组装路由、处理请求和验证输入。 |
 | [资源、模板与接口描述](api/go/contracts.md) | 控制输出字段、渲染页面、用 [`view/blade`](api/go/contracts.md#viewblade) 转换 Blade 模板、描述和调用 HTTP 接口。 |
 | [数据库与事务](api/go/database.md) | 配置连接池、按主键查询、控制写入条件，用 [`database/transaction`](api/go/database.md#databasetransaction) 处理事务结果。 |
-| [ORM 与索引](api/go/orm.md) | 加载关联、跟踪写入结果和同步索引。 |
+| [ORM 与索引](api/go/orm.md) | 加载关联、跟踪写入结果，用 [`elasticsearch/projection`](api/go/orm.md#elasticsearchprojection) 同步索引。 |
 | [缓存与存储](api/go/cache.md) | 用 [`cache/lru`](api/go/cache.md#cachelru) 在进程内缓存数据，或通过 Redis 共享缓存和租约。 |
 | [队列与可靠投递](api/go/queue.md) | 识别投递结果、用 [`queue/redisjob`](api/go/queue.md#queueredisjob) 管理任务状态和重放，核对事务回执。 |
 | [消息代理](api/go/brokers.md) | 根据确认、重试和接管语义选择消息驱动。 |

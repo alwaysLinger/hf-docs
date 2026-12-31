@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`web`](#web) · [`validation`](#validation) · [`session`](#session)
+[`web`](#web) · [`validation`](#validation) · [`web/session`](#websession)
 
 ## web
 
@@ -235,11 +235,13 @@ func Same(other string) Rule
 func String() Rule
 ~~~
 
-## session
+## web/session
 
-`github.com/hyperf/hf/session` · [源码](https://github.com/hyperf/hf/tree/main/session)
+`github.com/hyperf/hf/web/session` · [源码](https://github.com/hyperf/hf/tree/main/web/session)
 
-`New` 用应用持有的 Redis 客户端创建可共享的 `Manager`。设置命名空间和至少一秒的整秒 `TTL`，Cookie 名默认是 `hf_session`。名称和命名空间均限 1～64 个英文字母、数字、下划线或连字符。浏览器只保留随机 ID，默认启用 Secure、HttpOnly 和 SameSite=Lax。`InsecureHTTP` 仅供本地 HTTP 开发。
+[保存会话](../../web/request.md#用-redis-保存会话)需要完整的 HF 模块和 Redis。当前 CLI 的随附运行时未包含这个包，即使已启用 Redis 组件。导入 [`web`](#web) 本身不会引入会话包或 Redis。
+
+`New` 用应用持有的 Redis 客户端创建可共享的 `Manager`。设置命名空间和至少一秒的整秒 `TTL`，Cookie 名默认是 `hf_session`。名称和命名空间均限 1～64 个英文字母、数字、下划线或连字符。浏览器只保留随机 ID，默认启用 Secure、HttpOnly 和 SameSite=Lax。`InsecureHTTP` 仅供本地 HTTP 开发，不能用于以 `__Host-`、`__Secure-` 或 `__Http-` 开头的 Cookie 名（忽略大小写）。
 
 每次请求调用 `Load`，返回的 `Session` 只在当前 goroutine 中使用。Cookie 缺失、ID 无效或记录过期时分配新 ID，可通过 `ID()` 读取。同名 Cookie 重复、Redis 故障或存储内容损坏会返回错误。
 

@@ -7,6 +7,7 @@
 | 需要读取的内容 | 推荐用法 |
 | --- | --- |
 | 路由参数、请求头、Cookie | `r.PathValue("id")`、`r.Header.Get("Accept")`、`r.Cookie("sid")` |
+| 在请求间保留语言偏好 | [用 Redis 保存会话](#用-redis-保存会话) |
 | 一个查询参数或嵌套 JSON 字段 | `web.Inputs(r).Query("page")`、`web.Inputs(r).Post("lines.0.name")` |
 | 路径、查询串和正文中的多个字段 | [`web.Bind`](#指定每个字段的来源) |
 | PATCH 请求中明确传入的字段 | [`web.Bind` 和 `web.Optional[T]`](#用-patch-区分省略和零值) |
@@ -200,6 +201,63 @@ curl -i -X PATCH http://127.0.0.1:19503/products/preview \
 | `Same("y")` | `{"x":"  ","y":"a"}` | `x=++&y=a` | 422，`x.same` |
 
 校验失败时立即返回错误，避免继续写入业务数据。
+
+## 用 Redis 保存会话
+
+想让用户下次访问时仍看到自己选择的语言，可以让 Cookie 只保存随机 ID，把偏好放在 Redis 中。[`web/session`](../api/go/http.md#websession) 需要完整 HF 模块。随附运行时不包含此包，单独添加 `--with redis` 也不会带入它。先在应用根目录用 `GOWORK=off go list github.com/hyperf/hf/web/session` 检查实际依赖，必要时[切换到固定模块](../quick-start/install.md#升级和回退)。
+
+新项目可以[按提交安装](../quick-start/install.md#按提交安装)工具，再用相同的模块版本创建应用。
+
+~~~sh
+"$GOBIN/hf" new --preset minimal --with redis --require "$version" preferences example.org/preferences
+cd preferences
+~~~
+
+在 `modules/app/language.go` 注册会话管理器。它可以跨请求共享，Redis 客户端由提供它的组件负责关闭。
+
+~~~go
+package app
+
+import (
+	"errors"
+	"net/http"
+	"time"
+
+	"github.com/hyperf/hf/web"
+	"github.com/hyperf/hf/web/session"
+	"github.com/redis/go-redis/v9"
+)
+
+//hyperf:provide
+func NewSessions(client *redis.Client) (*session.Manager, error) {
+	if client == nil {
+		return nil, errors.New("missing Redis client")
+	}
+	return session.New(client, session.Options{
+		Namespace: "shop", TTL: 30 * time.Minute,
+	})
+}
+
+func SaveLanguage(r *http.Request, manager *session.Manager, lang string) (web.Response, error) {
+	if lang != "zh" && lang != "en" {
+		return web.Text(http.StatusBadRequest, "unsupported language"), nil
+	}
+	s, err := manager.Load(r)
+	if err != nil {
+		return web.Response{}, err
+	}
+	s.Set("language", lang)
+	response := web.Text(http.StatusOK, lang)
+	if err := s.Commit(r.Context(), &response, session.Save); err != nil {
+		return web.Response{}, err
+	}
+	return response, nil
+}
+~~~
+
+在已有的 POST 处理器中注入 `*session.Manager`，校验请求后调用 `SaveLanguage`。运行 `hf generate .`，连接隔离 Redis 后启动应用。通过 HTTPS 保存 `zh`，检查响应是否设置了带 `Secure`、`HttpOnly` 和 `SameSite=Lax` 的 `hf_session` Cookie。下次请求带回该 Cookie，重新 `Load` 后用 `s.Get("language")` 应读到 `"zh", true`。不要把具体 Cookie 值或 Redis 中的会话内容写入日志。
+
+每次请求单独加载会话并在发送响应前提交。并发请求修改同一份快照时，后提交者可能收到 `session.ErrConflict`。重新加载并核对用户意图，避免覆盖先前的修改。成功提交后再提交同一对象会得到 `session.ErrClosed`。登录成功用 `session.Rotate` 更换 ID，退出时用 `session.Invalidate` 使 Cookie 和记录一起失效。
 
 ## 接收上传文件
 

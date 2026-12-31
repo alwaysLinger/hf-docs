@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`orm`](#orm) · [`scout`](#scout) · [`elasticsearch`](#elasticsearch) · [`starter/catalog`](#startercatalog)
+[`orm`](#orm) · [`elasticsearch/projection`](#elasticsearchprojection) · [`elasticsearch`](#elasticsearch) · [`starter/catalog`](#startercatalog)
 
 ## orm
 
@@ -128,9 +128,11 @@ type Loader[K comparable, T any] func(context.Context, []K) ([]T, error)
 type RelationKey interface{~string | ~int | ~int8 | ~int16 | ~int32 | ~int64 | ~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64}
 ~~~
 
-## scout
+## elasticsearch/projection
 
-`github.com/hyperf/hf/scout` · [源码](https://github.com/hyperf/hf/tree/main/scout)
+`github.com/hyperf/hf/elasticsearch/projection` · [源码](https://github.com/hyperf/hf/tree/main/elasticsearch/projection)
+
+在[模型写入后同步搜索索引](../../data/orm.md#提交后更新-elasticsearch-索引)时，使用 `projection.Projector{Engine: client, Index: name}`。主线最小随附运行时同时提供投影包和 [`elasticsearch`](#elasticsearch) 客户端。应用负责创建和关闭客户端。
 
 `Projector` 根据模型变更维护搜索索引。提供实现 `Bulk` 的 `Engine` 和目标 `Index`。同一 ID 的 `Version` 从正整数开始递增，删除和恢复也要增加版本。删除时将 `Deleted` 设为真，写入带版本的删除标记，防止晚到的旧消息恢复数据。`hf_deleted` 是保留字段。
 

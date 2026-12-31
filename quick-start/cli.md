@@ -145,7 +145,7 @@ hf run report daily hello
 2. 更新启动脚本、容器参数和任务调度配置。例如进程参数数组写成 `["./dist/app", "jobs", "run"]`。在 Go 代码中调用 `app.Call(ctx, "jobs status", id)` 时，完整命令名仍是一个字符串。
 3. 执行 `hf generate .`、`hf check .` 并测试应用。用 `hf list --app` 和新构建的 `./dist/app --help` 核对命令。部署时同步切换二进制与启动参数，回退也需成对恢复。
 
-`hf build` 和 `hf run` 可以为旧运行时适配多词命令分发。使用 `go run .` 或直接 `go build` 时，请先[更新应用运行时](install.md#升级和回退)。使用 [`database.MigrationCommand`](../data/migrations.md#注册迁移命令) 时也需升级运行时的数据库包。
+在[工具与运行时匹配](install.md#匹配工具与运行时)的前提下，`hf build` 和 `hf run` 可以为缺少多词命令分发能力的运行时适配启动参数。若配置装配包缺失，先修复依赖。使用 `go run .` 或直接 `go build` 时，请先[更新应用运行时](install.md#升级和回退)。使用 [`database.MigrationCommand`](../data/migrations.md#注册迁移命令) 时也需升级运行时的数据库包。
 
 ### 从源码查询应用命令
 
@@ -414,6 +414,7 @@ hf build --json demo
 | --- | --- |
 | `destination_exists` | 移走旧目录，或确认能否[覆盖构建](#覆盖构建) |
 | `stale_assembly` | 在应用目录运行 `hf generate .` |
+| `framework_incompatible` | [核对 CLI 与运行时](install.md#匹配工具与运行时)，检查指定版本是否包含 `config/provider` 和模板所需组件 |
 | `dependency_unavailable` | 依赖版本、模块访问权限和本地替换 |
 | `go_unavailable`、`go_incompatible` | 前者检查 Go 的安装路径，后者检查版本要求 |
 | `invalid_workspace` | 当前目录实际使用的工作区 |
@@ -423,7 +424,7 @@ hf build --json demo
 
 ## 更新 hf
 
-`hf update` 只替换当前调用的命令行工具。应用的 `go.mod`、`go.sum`、随附的 `framework/` 和生成代码保持原样。要升级应用，先用 [`hf upgrade --plan`](install.md#评估应用升级) 查看依赖来源和本地差异。
+`hf update` 只替换当前调用的命令行工具。应用的 `go.mod`、`go.sum`、随附的 `framework/` 和生成代码保持原样。要升级应用，先用 [`hf upgrade --plan`](install.md#评估应用升级) 查看依赖来源和本地差异。若工具开始查找不同的配置装配包，先[匹配工具与运行时](install.md#匹配工具与运行时)。
 
 如果工具从旧目录布局安装，请按[迁移说明](install.md#从-src-布局迁移)单独安装新版，保留旧工具供原项目使用。包管理器安装的工具通过原渠道更新。
 
