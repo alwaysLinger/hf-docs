@@ -4,6 +4,7 @@
 
 | 我想确认 | 从这里查 |
 | --- | --- |
+| 远端配置少了一个字段，旧值会不会消失 | [按业务根整棵替换](../../core/config.md#动态更新业务配置) · [本地回退与恢复](configuration.md#configcenter) |
 | PATCH 传入 `false` 时如何与省略字段区分 | [`web.Optional.Get`](http.md#请求绑定和上传) · [请求示例](../../web/request.md#用-patch-区分省略和零值) |
 | 遇到节假日和补班，怎样按工作日计算发货时间 | [日期差与工作日](utilities.md#计算日期差和工作日) |
 | 怎样按当地日期查询跨夏令时的订单 | [时钟和日历区间](utilities.md#按业务地区查询当天订单) |
@@ -82,7 +83,7 @@
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF 7f849aa 的公开声明](https://github.com/hyperf/hf/blob/7f849aace0b3ffd38f36ff78a203459b15db3d1a/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 8608033 的公开声明](https://github.com/hyperf/hf/blob/86080332b4912168faa44021925da4a5639fcaa6/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 

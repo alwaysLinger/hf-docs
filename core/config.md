@@ -179,6 +179,39 @@ func TestConfigMount(t *testing.T) {
 
 `hf generate` 和 `hf check` 只检查装配。`hf doctor` 可预检部署文件和运行参数，不会执行提供器、构造器或自定义校验。部署前应使用目标环境的实际配置启动应用。
 
+## 动态更新业务配置
+
+如果缓存策略需要在运行中调整，让应用独占一个配置根，例如 `policy`。在首次拉取前用 `config.CheckMounts` 检查它与其他组件的挂载路径，确认 `repo.Has("policy")` 为假。只有这个配置源可以写入该根，其他根沿用启动时的配置。
+
+在 `configcenter.NewWithHistory` 的回调里先用 `config.ParseProfile` 解析候选，再做业务校验。这个解析器只接受 1 MiB 以内的 JSON 对象，拒绝重复键、尾随内容和带点的键。若所有字段都必填，可在临时仓库中调用 `config.Decode[T]`。不要先改运行中的仓库再验证。
+
+以下[缓存策略示例](https://github.com/hyperf/hf/blob/main/configcenter/repository_test.go)允许用空对象清空策略。非空对象必须包含正整数 `ttl`，可选的 `flag` 接受布尔值或 `null`。校验通过后调用一次 `repo.Set("policy", next)`。每个请求只读一次整棵子树。
+
+~~~go
+policy := repo.Get("policy", nil).(map[string]any)
+enabled := policy["flag"] == true
+~~~
+
+| 依次收到的内容 | 业务读到的结果 |
+| --- | --- |
+| `{"ttl":10,"flag":true}` | 有效期为 10，开启缓存 |
+| `{"ttl":-1}` | 拒绝，保留上一份有效策略 |
+| `{"ttl":20}` | 有效期为 20，旧的 `flag` 消失，关闭缓存 |
+| `{"ttl":30,"flag":null}` | `repo.Has("policy.flag")` 为真，值为 `nil` |
+| `{}` | `policy` 仍存在，内部没有字段 |
+
+如果只更新 `policy.ttl`，旧的 `flag` 会保留。多次调用 `Get` 可能跨越两个版本，仓库与 `center.Current()` 也可能在不同时间更新。整棵替换不会重建已注入的选项或连接池。
+
+启动时先调用 `Refresh(ctx)`，失败就停止启动。成功后再由应用启动 `Run`，它会立即刷新一次。退出时取消上下文并等待循环结束。回调一旦完成替换，即使此时收到取消信号，也应返回成功，让中心记录已生效的版本。取源失败或拒绝候选时保留旧值，只记录错误类别，不输出配置原文。
+
+在 HF 主线源码根目录执行以下命令，无需外部服务。
+
+~~~sh
+GOWORK=off GOTOOLCHAIN=local go test -race -count=1 -v ./configcenter -run '^(Example|TestCenterRepository)$'
+~~~
+
+确认 `Example` 和五个子测试通过。示例校验输出为 `cache enabled true`，测试还会检查启动失败、并发读取、取消和[本地回退与恢复](../api/go/configuration.md#configcenter)。
+
 ## 设置受管 HTTP 时限
 
 `kernel.RunContext` 启动的 HTTP 服务会在 Boot 后确定以下网络时限。配置文件用 Go 时长字符串，Go 提供器也可用 `time.Duration`。负值和缺少单位的非零数字会使启动失败。设为 `"0s"` 可单独关闭一项。请求头另有 5 秒上限。
