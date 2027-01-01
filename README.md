@@ -33,7 +33,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 
 | 开发任务 | 相关章节 |
 | --- | --- |
-| 配置应用，初始化和释放资源 | [配置](core/config.md) · [动态更新业务配置](core/config.md#动态更新业务配置) · [多份配置一起生效](core/config.md#一起应用多份-json-配置) · [配置提供器](core/config.md#选择配置提供器) · [应用生命周期](core/lifecycle.md) · [启动信号](core/lifecycle.md#迁移已有入口) · [HTTP 时限](core/config.md#设置受管-http-时限) |
+| 配置应用，初始化和释放资源 | [配置](core/config.md) · [动态更新业务配置](core/config.md#动态更新业务配置) · [多份配置一起生效](core/config.md#一起应用多份-json-配置) · [Apollo 长轮询](core/config.md#等待-apollo-配置变更) · [配置提供器](core/config.md#选择配置提供器) · [应用生命周期](core/lifecycle.md) · [启动信号](core/lifecycle.md#迁移已有入口) · [HTTP 时限](core/config.md#设置受管-http-时限) |
 | 注册服务、绑定接口、[核对入口依赖](core/di.md#核对入口依赖)、[区分共享与按次实例](core/di.md#区分共享与按次实例) | [依赖注入](core/di.md) · [组件开发](core/components.md) |
 | 在一次调用内传值、并行执行任务 | [调用上下文与并行任务](core/context.md) |
 | 让多个监听器处理同一事件、[选择首次发布的时机](core/events.md#选择首次发布的时机)、[按需构造事件](core/events.md#按需构造事件) | [事件与监听器](core/events.md) |

@@ -271,6 +271,53 @@ go run .
 
 一次发布只能保证应用按整组替换。各源按别名依次读取，远端可能在两次请求之间变化。需要同一批次时，在每份配置中写入同一批次号，回调核对一致后再替换。详见[组合源的版本和大小限制](../api/go/configuration.md#组合多份-json-对象)。
 
+## 等待 Apollo 配置变更
+
+订单服务只订阅一个 Apollo 命名空间时，可用当前主线的 `RunApollo` 等待变更。先在应用目录运行 `go doc github.com/hyperf/hf/configcenter.Center.RunApollo`，确认实际依赖提供这个方法。多命名空间的组合源继续用 `Run` 定时读取。
+
+下面的函数接收配置源、校验并替换订单策略的 `apply` 和运行服务的 `serve`。用 `context`、`errors`、`log`、`time` 和 `github.com/hyperf/hf/configcenter`。服务需要有效配置才能接单，所以先同步刷新一次，失败就返回。Apollo 的数字配置常以字符串返回，应在 `apply` 内按业务规则解析。
+
+~~~go
+func serveOrders(ctx context.Context, src configcenter.Apollo,
+	apply func(context.Context, configcenter.Snapshot) error,
+	serve func(context.Context, *configcenter.Center) error,
+) error {
+	center, err := configcenter.NewWithHistory(src, apply, 4)
+	if err != nil {
+		return err
+	}
+	if _, err := center.Refresh(ctx); err != nil {
+		return err
+	}
+
+	poll, cancel := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() {
+		done <- center.RunApollo(poll, time.Second, func(err error) {
+			log.Printf("Apollo 刷新失败 (%T)", err)
+		})
+	}()
+	err = serve(ctx, center)
+	cancel()
+	if pollErr := <-done; !errors.Is(pollErr, context.Canceled) {
+		return errors.Join(err, pollErr)
+	}
+	return err
+}
+~~~
+
+`RunApollo` 会先用已接受的版本再确认一次，版本和内容都没变就不会重复应用。随后等待通知。这里的一秒是失败、没有新通知或固定版本时的重试间隔。一次长轮询最长可等 65 秒，较短的客户端超时会提前中断等待。退出时先取消并等循环返回，再释放客户端。
+
+若服务从 `v2` 回退到 `v1`，调用 `center.Rollback(ctx, "v2", "v1")`。此时即使等待中的请求收到通知，也不能覆盖固定的策略。排除故障后调用 `center.Resume(ctx, "v1")`，检查返回错误。恢复失败仍固定在 `v1`，成功后从原通知游标继续。详见[通知与版本的确认规则](../api/go/configuration.md#apollo-长轮询)。
+
+在 HF 主线源码根目录验证通知重试、回退和退出，无需连接 Apollo。
+
+~~~sh
+GOWORK=off GOTOOLCHAIN=local go test -race -count=1 -v ./configcenter -run '^Test(ApolloPoll|RunApolloLifecycle)$'
+~~~
+
+确认 `rollback`、`manual`、`wait` 和 `backoff` 等子测试均通过。用真实服务联调时，可在回调中统计成功应用次数，连续发布一份不符合业务规则的配置和一份有效配置，确认只有后者增加计数。
+
 ## 设置受管 HTTP 时限
 
 `kernel.RunContext` 启动的 HTTP 服务会在 Boot 后确定以下网络时限。配置文件用 Go 时长字符串，Go 提供器也可用 `time.Duration`。负值和缺少单位的非零数字会使启动失败。设为 `"0s"` 可单独关闭一项。请求头另有 5 秒上限。
