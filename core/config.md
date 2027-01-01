@@ -212,6 +212,65 @@ GOWORK=off GOTOOLCHAIN=local go test -race -count=1 -v ./configcenter -run '^(Ex
 
 确认 `Example` 和五个子测试通过。示例校验输出为 `cache enabled true`，测试还会检查启动失败、并发读取、取消和[本地回退与恢复](../api/go/configuration.md#configcenter)。
 
+## 一起应用多份 JSON 配置
+
+需要让两份配置一起生效时，用 `configcenter.GroupJSON` 给每份配置指定别名，把返回的源交给同一个 `Center`。例如，新旧两套规则都有 `timeout`，应用分别读取 `application.timeout` 和 `previous.timeout`，不用决定哪个同名字段覆盖另一个。
+
+以下示例使用当前主线的 HF 应用。在应用内新建空目录，进入该目录并将代码保存为 `main.go`。先用两个本地文件验证读取和挂载。
+
+~~~go
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/hyperf/hf/config"
+	"github.com/hyperf/hf/configcenter"
+)
+
+func main() {
+	group, err := configcenter.GroupJSON(
+		configcenter.JSONPart{Name: "application", Source: configcenter.File{Path: "current.json"}},
+		configcenter.JSONPart{Name: "previous", Source: configcenter.File{Path: "previous.json"}},
+	)
+	if err != nil {
+		panic(err)
+	}
+	repo := config.New(nil)
+	center, err := configcenter.NewWithHistory(group, func(_ context.Context, s configcenter.Snapshot) error {
+		values, err := config.ParseProfile(s.Data)
+		if err != nil {
+			return err
+		}
+		repo.Set("rules", values)
+		return nil
+	}, 4)
+	if err != nil {
+		panic(err)
+	}
+	if _, err := center.Refresh(context.Background()); err != nil {
+		panic("cannot load rules")
+	}
+	rules := repo.Get("rules", nil).(map[string]any)
+	fmt.Println(len(rules), "partitions")
+}
+~~~
+
+~~~sh
+printf '%s\n' '{"timeout":"100"}' > current.json
+printf '%s\n' '{"timeout":"50"}' > previous.json
+go run .
+~~~
+
+预期输出为 `2 partitions`。此时 `rules` 下两个分区的 `timeout` 分别是字符串 `"100"` 和 `"50"`。示例只校验配置档格式，业务有字段或范围约束时，按[单根更新](#动态更新业务配置)在写入前增加校验。
+
+接入 Nacos 时，把两个 `File` 分别换成指定各自 `DataID`、`Group` 和可选 `Tenant` 的 `configcenter.Nacos`。接入 Apollo 时，为两个 `configcenter.Apollo` 分别指定 `AppID`、`Cluster` 和 `Namespace`。别名独立于远端名称。给远端刷新设置覆盖整轮请求的超时。
+
+在同一个运行中的中心再次刷新时，任一项缺失、超时、返回非对象或整组校验失败，仓库和历史都保留上次成功的结果。发布空对象 `{}` 会清空相应分区并保留分区名。删除源文件会导致读取失败。重启示例会创建新中心，不能恢复上次进程的历史。
+
+一次发布只能保证应用按整组替换。各源按别名依次读取，远端可能在两次请求之间变化。需要同一批次时，在每份配置中写入同一批次号，回调核对一致后再替换。详见[组合源的版本和大小限制](../api/go/configuration.md#组合多份-json-对象)。
+
 ## 设置受管 HTTP 时限
 
 `kernel.RunContext` 启动的 HTTP 服务会在 Boot 后确定以下网络时限。配置文件用 Go 时长字符串，Go 提供器也可用 `time.Duration`。负值和缺少单位的非零数字会使启动失败。设为 `"0s"` 可单独关闭一项。请求头另有 5 秒上限。

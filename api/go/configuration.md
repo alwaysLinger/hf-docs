@@ -112,6 +112,22 @@ type SourceFunc func(context.Context) (Snapshot, error)
     func (SourceFunc).Fetch(ctx context.Context) (Snapshot, error)
 ~~~
 
+### 组合多份 JSON 对象
+
+当前主线可用 `GroupJSON` 构造一个 [具名组合源](../../core/config.md#一起应用多份-json-配置)。至少传入一个 `JSONPart`。别名区分大小写，匹配 `^[A-Za-z][A-Za-z0-9_-]*$`。空集合、重复或非法别名、空源均返回 `ErrInvalid`。构造时复制分区列表，客户端仍由调用方管理。
+
+每次 `Fetch` 按别名的字节顺序串行全量读取，使用同一个上下文。每个分区都要返回一个有效的 UTF-8 JSON 对象。对象无效或总输出超过 4 MiB 时返回 `ErrInvalid`，包含外层花括号、别名和标点在内恰好 4 MiB 可用。子源报错时立即停止，不返回部分数据。不会把整组版本当成 Apollo 的 releaseKey。
+
+版本取最终 JSON 字节的 SHA-256 小写十六进制摘要。交换参数顺序或只改子版本号不会触发更新。子源返回的原始对象字节会保留，内部空白或键顺序改变可能产生新版本。组合时保留大整数、字符串和带点的字面键。若使用 `config.ParseProfile` 挂载，整份结果还须满足配置档的 1 MiB、深度和键名约束。带点的键需由应用显式映射。
+
+~~~text
+func GroupJSON(parts ...JSONPart) (Source, error)
+
+type JSONPart struct
+    field JSONPart.Name string
+    field JSONPart.Source Source
+~~~
+
 ### 文件与远端来源
 
 ~~~text

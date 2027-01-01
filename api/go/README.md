@@ -4,6 +4,7 @@
 
 | 我想确认 | 从这里查 |
 | --- | --- |
+| Nacos 多个 Data ID 或 Apollo 多个命名空间如何一起生效 | [组合 JSON 对象](configuration.md#组合多份-json-对象) · [应用示例](../../core/config.md#一起应用多份-json-配置) |
 | 远端配置少了一个字段，旧值会不会消失 | [按业务根整棵替换](../../core/config.md#动态更新业务配置) · [本地回退与恢复](configuration.md#configcenter) |
 | PATCH 传入 `false` 时如何与省略字段区分 | [`web.Optional.Get`](http.md#请求绑定和上传) · [请求示例](../../web/request.md#用-patch-区分省略和零值) |
 | 遇到节假日和补班，怎样按工作日计算发货时间 | [日期差与工作日](utilities.md#计算日期差和工作日) |
@@ -83,7 +84,7 @@
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF 8608033 的公开声明](https://github.com/hyperf/hf/blob/86080332b4912168faa44021925da4a5639fcaa6/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 8e14238 的公开声明](https://github.com/hyperf/hf/blob/8e14238914fd6a595969ca97879ea26be8f02474/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
