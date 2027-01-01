@@ -53,17 +53,52 @@ type Value string
 
 `github.com/hyperf/hf/carbon` · [源码](https://github.com/hyperf/hf/tree/main/carbon)
 
-`New` 把 `time.Time` 截断到微秒，保留原时区。`AddDays` 按当地日历加减天数，返回新值。跨越夏令时切换日时，加一天可能只过去 23 小时。
+每月 31 日出账，遇到 2 月就取当月最后一天，3 月仍要回到 31 日。用 `AddMonthsNoOverflow(n)` 从原始账单日分别计算每一期。它会保留当地时间，目标月没有这一天时才向前截到月末。
+
+下面的函数接收首期日期、期数偏移量和业务地区。调用方用 `time.LoadLocation("America/New_York")` 加载地区并检查错误。运行环境需提供相应的时区数据。
+
+~~~go
+func billingDate(first string, n int, loc *time.Location) (string, error) {
+	start, err := carbon.ParseInLocation(time.DateOnly, first, loc)
+	if err != nil {
+		return "", err
+	}
+	return start.AddMonthsNoOverflow(n).Format(time.DateOnly), nil
+}
+~~~
+
+以 `2025-01-31` 为首期，传入 `1` 和 `2` 分别得到 `2025-02-28` 和 `2025-03-31`。如果从 2 月 28 日再加一个月，新的起算日是 28 日，结果就会变成 3 月 28 日。
+
+**选择输入方式**
+
+- 已有 `time.Time` 时，用 `New` 保留地区并截断到微秒。已有时间戳需要转到业务地区时，用 `carbon.New(t.In(loc))`。
+- 带偏移量的时间戳用 `Parse`。它使用 Go 的 `time.RFC3339` 布局。数字偏移量保持固定，即使服务器所在地区有夏令时，也不会影响后续运算。
+- 当地日期或时间用 `ParseInLocation`，布局和时区解释遵循 `time.ParseInLocation`。要按指定地区的夏令时规则计算，优先传入不含偏移量的当地时间。输入自带的数字偏移量与地区不符时，Go 会保留该偏移量。
+- 逐项填写的年月日和时分秒用 `CreateSafe`。年份须在 1 到 9999 之间，微秒须在 0 到 999999 之间。2 月 30 日、纽约的 2025 年 3 月 9 日 02:30、会编码成 `null` 的零时刻和超出 JSON 年份范围的 UTC 时间都会返回错误。秋季回拨时，同一个当地时间可能出现两次，默认由 `time.Date` 选择。要指定其中一次，可用 `Parse` 传入明确的偏移量。
+
+`ParseInLocation` 和 `CreateSafe` 都要求非空的 `loc`。三个解析和构造函数出错时均返回零值和错误，请先检查错误再计算日期。
+
+**选择日历规则**
+
+`AddDays`、`AddWeeks`、`AddMonths` 和 `AddYears` 按当地日历运算，接受负数并返回新值。跨越夏令时切换日时，加一天可能只过去 23 小时。正常进位遵循 `time.Time.AddDate`，例如 2025 年 1 月 31 日加一个月得到 3 月 3 日，2024 年 2 月 29 日加一年得到 2025 年 3 月 1 日。需要保留在目标月内时用 `AddMonthsNoOverflow` 或 `AddYearsNoOverflow`，后者在这个闰日示例中得到 2 月 28 日。遇到时钟跳过或重复的时间，日历运算沿用 Go 的处理规则。
 
 `UnmarshalJSON` 接受 RFC 3339 时间，`MarshalJSON` 统一输出 UTC 和六位小数。例如 `"2025-02-01T01:02:03.123456789+08:00"` 会输出为 `"2025-01-31T17:02:03.123456Z"`。零值与 JSON `null` 对应。输入格式有误时保留原值并返回错误。
 
 ~~~text
+func CreateSafe(year int, month time.Month, day int, hour int, minute int, second int, microsecond int, loc *time.Location) (Time, error)
 func New(t time.Time) Time
+func Parse(value string) (Time, error)
+func ParseInLocation(layout string, value string, loc *time.Location) (Time, error)
 
 type Time struct
     field Time.Time time.Time embedded
     func (*Time).UnmarshalJSON(data []byte) error
     func (Time).AddDays(n int) Time
+    func (Time).AddMonths(n int) Time
+    func (Time).AddMonthsNoOverflow(n int) Time
+    func (Time).AddWeeks(n int) Time
+    func (Time).AddYears(n int) Time
+    func (Time).AddYearsNoOverflow(n int) Time
     func (Time).MarshalJSON() ([]byte, error)
 ~~~
 
