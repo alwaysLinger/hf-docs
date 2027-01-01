@@ -99,6 +99,7 @@ type Center struct
     func (*Center).Resume(ctx context.Context, expectedVersion string) error
     func (*Center).Rollback(ctx context.Context, expectedVersion string, targetVersion string) error
     func (*Center).Run(ctx context.Context, interval time.Duration, onError func(error)) error
+    func (*Center).RunApollo(ctx context.Context, retry time.Duration, onError func(error)) error
     func (*Center).Status() ([]string, bool)
     func (*Center).Versions() []string
 
@@ -111,6 +112,22 @@ type Source interface{Fetch(context.Context) (Snapshot, error)}
 type SourceFunc func(context.Context) (Snapshot, error)
     func (SourceFunc).Fetch(ctx context.Context) (Snapshot, error)
 ~~~
+
+### Apollo 长轮询
+
+当前主线的 [`Center.RunApollo`](../../core/config.md#等待-apollo-配置变更) 只用于直接传给中心的单个 `Apollo` 或非空 `*Apollo`。配置源类型不匹配、地址或命名空间等参数无效、`retry <= 0` 时返回 `ErrInvalid`。它与 `Run` 共用同一个运行标记，同时启动第二个循环会返回 `ErrRunning`。应用持有客户端，运行期间不要修改源或客户端。
+
+每次启动先刷新配置，成功后用通知 ID `-1` 开始等待。等待期间可手动刷新或回退。收到更大的通知 ID 后，中心串行检查固定状态并用最新接受的 releaseKey 读取配置。通知 ID 决定下一次等待的起点，releaseKey 标识本地已接受的配置。
+
+| 结果 | 通知 ID 与配置版本 |
+| --- | --- |
+| 新版本通过回调 | 记录版本，推进通知 ID |
+| 条件读取返回 304，或版本和内容均相同 | 保留版本，推进通知 ID，不重复调用回调 |
+| 等待返回 304、重复 ID 或其他命名空间的通知 | 两者不变，不读配置 |
+| 拉取失败、同版本内容冲突或回调拒绝 | 两者不变，重试时沿用旧通知 ID |
+| 等待期间回退，处理通知时仍固定 | 不确认通知，也不读取配置。`Resume` 成功后继续等待 |
+
+出错时同步调用可选的 `onError`，回调应及时返回。错误、无新通知或本地固定时，循环等待 `retry` 再尝试。取消上下文可中断请求和重试等待，退出时返回 `ctx.Err()`。应用回调也要响应取消。
 
 ### 组合多份 JSON 对象
 
