@@ -107,6 +107,48 @@ func orderDay(clock carbon.Clock) (time.Time, time.Time, bool) {
 
 如果某个端点恰好是 Go 零值，或历史回拨把同一周期拆成不连续的两段，区间方法会返回两个零值。比如 `America/St_Johns` 在 2009 年 11 月 1 日 00:01 回拨到前一日 23:01，这两个当地日期都无法用单一区间准确查询。此时不要直接绑定零值。查询历史报表时需要按实际时区变化分段处理。
 
+### 计算日期差和工作日
+
+假设订单从 23:59 等到次日 00:01。计时器经过了两分钟，按日期统计却跨了一天。先确定业务地区，按需要选择计算方式。
+
+| 业务问题 | 调用 | 如何理解结果 |
+| --- | --- | --- |
+| 实际等了多久 | `end.Sub(start.Time)` | 返回 Go 的 `time.Duration`。纽约切换夏令时的自然日可能经过 23 或 25 小时。超过约 290 年时结果会饱和。 |
+| 跨了几个日期 | `start.CalendarDaysUntil(end)` | 只比较公历年月日。同日经过 23 小时仍为 0。地区改动日期线时，跳过的日期也计入日期差。 |
+| 过了几个完整账月 | `start.FullMonthsUntil(end)` | 以较早的时刻为起点，用 `AddMonthsNoOverflow` 直接定位目标账月，只有达到对应时刻才计入。反向取负，余下的部分向零截断。 |
+
+两个日期差方法都返回 `(int, error)`，都把终点换到起点地区。要在相同地区计算正反两个方向，先对两端调用 `carbon.New(t.In(loc))`。零值和业务地区中年份超出 1 到 9999 的日期会返回错误。按日期相减时，历史回拨可能使实际稍晚的时刻落在前一天。
+
+从 2025 年 1 月 31 日中午到 2 月 28 日中午，完整账月为 1。提前一微秒就只过了 0 个完整账月。迁移 PHP Carbon 3 代码时要核对口径。在此例中，`diffInMonths` 返回 28/31，直接转成整数会丢掉这个账月。
+
+**按工作日承诺发货时间**
+
+`WorkCalendar{}` 默认只排除周六和周日。以下示例用业务地区的日期指定补班和放假。这里的日期安排是示例数据。
+
+~~~go
+func shippingDate(order carbon.Time, n int) (carbon.Time, error) {
+	calendar := carbon.WorkCalendar{
+		IsWorkday: func(day carbon.Time) bool {
+			switch day.ToDateString() {
+			case "2025-05-03":
+				return true
+			case "2025-05-05":
+				return false
+			}
+			return !day.IsWeekend()
+		},
+		MaxDays: 30,
+	}
+	return calendar.Add(order, n)
+}
+~~~
+
+从 2025 年 5 月 2 日周五 16:00 开始，加一个工作日得到补班的 5 月 3 日 16:00，加两个得到 5 月 6 日 16:00。`IsWorkday` 完全替换默认规则，接收当天的第一个有效时刻。共享日历时，回调也要支持并发调用。
+
+- `Add` 从起点之后或之前寻找工作日，负数向前回推，0 返回起点。保留当地时分秒和微秒。如果目标时刻被夏令时跳过，会返回错误。重复时刻按 `CreateSafe` 处理。
+- `Count(start, end)` 按起点地区统计日期，包含较早日，排除较晚日，反向取负。默认规则从周六加一个工作日得到周一，从周六到周一的工作日数却是 0，因为区间只含周六和周日。
+- `MaxDays` 限制一次调用最多检查的日期数。0 使用默认的 3660 天，负值无效。整日被跳过时占用一天预算，跳过该日的回调。超过预算、遇到被历史回拨拆成两段的日期或缺失边界、输入无效时，方法返回零值和错误。先检查错误再使用结果。
+
 ### JSON 往返
 
 `UnmarshalJSON` 接受 RFC 3339 时间，`MarshalJSON` 统一输出 UTC 和六位小数。例如 `"2025-02-01T01:02:03.123456789+08:00"` 会输出为 `"2025-01-31T17:02:03.123456Z"`。零值与 JSON `null` 对应。输入格式有误时保留原值并返回错误。
@@ -137,7 +179,9 @@ type Time struct
     func (Time).AddWeeks(n int) Time
     func (Time).AddYears(n int) Time
     func (Time).AddYearsNoOverflow(n int) Time
+    func (Time).CalendarDaysUntil(end Time) (int, error)
     func (Time).DayBounds() (start Time, end Time)
+    func (Time).FullMonthsUntil(end Time) (int, error)
     func (Time).InRange(start Time, end Time) bool
     func (Time).IsLeapYear() bool
     func (Time).IsSameDay(other Time) bool
@@ -149,6 +193,12 @@ type Time struct
     func (Time).ToDateTimeString() string
     func (Time).WeekBounds(first time.Weekday) (start Time, end Time, err error)
     func (Time).YearBounds() (start Time, end Time)
+
+type WorkCalendar struct
+    field WorkCalendar.IsWorkday func(Time) bool
+    field WorkCalendar.MaxDays int
+    func (WorkCalendar).Add(start Time, n int) (Time, error)
+    func (WorkCalendar).Count(start Time, end Time) (int, error)
 ~~~
 
 ## translation
