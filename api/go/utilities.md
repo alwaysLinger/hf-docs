@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`collection`](#collection) · [`stringable`](#stringable) · [`carbon`](#carbon) · [`translation`](#translation) · [`constants`](#constants) · [`codec/json`](#codecjson) · [`snowflake`](#snowflake) · [`rpn`](#rpn)
+[`collection`](#collection) · [`stringable`](#stringable) · [`carbon`](#carbon) · [`carbon/carbonsql`](#carboncarbonsql) · [`translation`](#translation) · [`constants`](#constants) · [`codec/json`](#codecjson) · [`snowflake`](#snowflake) · [`rpn`](#rpn)
 
 ## collection
 
@@ -247,6 +247,56 @@ type WorkCalendar struct
     field WorkCalendar.MaxDays int
     func (WorkCalendar).Add(start Time, n int) (Time, error)
     func (WorkCalendar).Count(start Time, end Time) (int, error)
+~~~
+
+## carbon/carbonsql
+
+`github.com/hyperf/hf/carbon/carbonsql` · [源码](https://github.com/hyperf/hf/tree/main/carbon/carbonsql)
+
+### 读写可空的支付时间
+
+订单未支付时，`paid_at` 存 SQL `NULL`，支付后存精确到微秒的 UTC 时间。按需导入 `carbon/carbonsql`，用 `NullTime` 表示这两种状态。下面的函数把支付系统传来的时间指针转成 SQL 参数。
+
+~~~go
+import (
+	"time"
+
+	"github.com/hyperf/hf/carbon"
+	"github.com/hyperf/hf/carbon/carbonsql"
+)
+
+func paidAt(t *time.Time) carbonsql.NullTime {
+	if t == nil {
+		return carbonsql.NullTime{}
+	}
+	return carbonsql.NullTime{Time: carbon.New(*t), Valid: true}
+}
+~~~
+
+写入时，`database/sql` 调用 `Value()` 取值。`paidAt(nil)` 绑定 `NULL`。只要 `Valid` 为 `false`，`Value()` 就返回 `nil`，忽略 `Time` 字段。若 `t` 为 `2025-02-01T01:02:03.123456789+08:00`，`paidAt(&t).Value()` 返回的 `time.Time` 为 `2025-01-31T17:02:03.123456Z`。
+
+只查询 `paid_at` 时，声明 `var paid carbonsql.NullTime`，调用 `row.Scan(&paid)`。先检查错误，再看 `paid.Valid`。读到 `NULL` 时，`Scan(nil)` 清空两个字段。读到有效时间时，`paid.Valid` 为 `true`，`paid.Time` 是截断到微秒的 UTC 时间。
+
+`Scan` 接受 `time.Time`、`string` 和 `[]byte`。文本须为带偏移量或 `Z` 的严格 RFC 3339 时间，或按 UTC 解释的 `YYYY-MM-DD HH:MM:SS`。两种格式的秒后都可加小数点和 1 到 9 位数字。空串、`[]byte(nil)` 和其他不符合要求的输入都会报错。`Scan` 失败会保留原值。
+
+读写非空值时，`Value` 和 `Scan` 都会转成 UTC 并截断到微秒。遇到 Go 零时刻、截断后变成零时刻或 UTC 年份超出 1 到 9999 时，两者都返回错误。已有代码可继续用标准库的 `sql.NullTime`。如果 `t` 是 `carbon.Time`，也可以继续显式绑定 `t.Time`，此时 Go 零值仍作为时间参数传给驱动。
+
+手写 [ORM 字段映射](../../data/orm.md#模型事件与字段转换)时，`Values` 在对应列传入 `order.PaidAt`，`Dest` 传入 `&order.PaidAt`。`Dirty` 比较绑定后的时刻。同一时刻换个时区表示，或仅改动微秒以下的部分，都不会标记该列。支付时间从 `NULL` 变为有效时刻时，`Dirty` 会列出 `paid_at`。
+
+| 数据库 | 列类型和驱动设置 |
+| --- | --- |
+| MySQL | 用 `DATETIME(6)` 存 UTC 时间。在[连接串](../../data/database.md#准备商品应用)中设置 `parseTime=true&loc=UTC`，并确认会话时区为 UTC。关闭 `parseTime` 时，驱动返回的无时区字节按 UTC 解析。 |
+| PostgreSQL | 用 `timestamptz(6)` 保存时刻。会话时区会影响显示结果。 |
+| SQLite | 将列声明为 `datetime`，使用能把该列读成 `time.Time` 的驱动，如 `go-sqlite3`。 |
+
+建表时允许 `paid_at` 为 `NULL`。实际可存的年份和精度还受列类型和驱动限制。
+
+~~~text
+field NullTime.Time carbon.Time
+field NullTime.Valid bool
+func (*NullTime).Scan(src any) error
+func (NullTime).Value() (database/sql/driver.Value, error)
+type NullTime struct
 ~~~
 
 ## translation
