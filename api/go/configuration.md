@@ -113,6 +113,16 @@ type SourceFunc func(context.Context) (Snapshot, error)
     func (SourceFunc).Fetch(ctx context.Context) (Snapshot, error)
 ~~~
 
+### etcd 前缀读取
+
+`e.Prefix(ctx, "/shop/")` 通过 v3 HTTP 网关一次读取同一修订点下的所有匹配项，返回以完整键为索引的 `map[string]Snapshot`。前缀按字节匹配，末尾的斜杠能把 `/shopping` 排除在外。每项的 `Version` 是该键的 `mod_revision`。`Prefix` 使用传入的前缀，单键读取 `Fetch` 才使用 `e.Key`。
+
+- 完整的空范围返回空映射和 `nil` 错误。是否允许某个键缺失，由应用决定。
+- 空前缀、响应体超过 4 MiB、`more=true`、返回了前缀外的键或缺少键修订号，均返回 `nil, ErrInvalid`。当前主线也拒绝超过 1000 行、重复键，以及提供了 `count` 但它无效或与实际行数不符的响应。网关可以省略 `count`。先检查完整范围，再筛选业务键，未选中的键也占用额度。
+- 超限时可以缩小前缀或把需共同发布的配置放在一个键中。拆成多次读取可能跨越修订点。
+
+把同一前缀下的多个字段一起交给 `Center` 时，用 [`SourceFunc` 映射选中的键](../../core/config.md#从-etcd-前缀更新业务配置)，按映射后的内容生成版本。只需一个键时，直接把 `Etcd` 传给 `New` 或 `NewWithHistory`。
+
 ### Apollo 长轮询
 
 当前主线的 [`Center.RunApollo`](../../core/config.md#等待-apollo-配置变更) 只用于直接传给中心的单个 `Apollo` 或非空 `*Apollo`。它与 `Run` 共用同一个运行标记，同时启动第二个循环会返回 `ErrRunning`。应用持有客户端，运行期间不要修改源或客户端。
