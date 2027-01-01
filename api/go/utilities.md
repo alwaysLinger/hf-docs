@@ -149,6 +149,37 @@ func shippingDate(order carbon.Time, n int) (carbon.Time, error) {
 - `Count(start, end)` 按起点地区统计日期，包含较早日，排除较晚日，反向取负。默认规则从周六加一个工作日得到周一，从周六到周一的工作日数却是 0，因为区间只含周六和周日。
 - `MaxDays` 限制一次调用最多检查的日期数。0 使用默认的 3660 天，负值无效。整日被跳过时占用一天预算，跳过该日的回调。超过预算、遇到被历史回拨拆成两段的日期或缺失边界、输入无效时，方法返回零值和错误。先检查错误再使用结果。
 
+### 按日历间隔遍历账期
+
+需要列出一段时间内的每个账单日时，用 `carbon.Period` 指定起点、终点和步长。下面的函数从首期开始按月生成日期，直到下一期超过截止时刻。
+
+~~~go
+func billingDates(first, last carbon.Time) ([]string, error) {
+	period := carbon.Period{
+		Start: first,
+		End:   last,
+		Step:  carbon.Interval{Months: 1},
+	}
+	var dates []string
+	for date, err := range period.Dates() {
+		if err != nil {
+			return nil, err
+		}
+		dates = append(dates, date.ToDateString())
+	}
+	return dates, nil
+}
+~~~
+
+以当地 2025 年 1 月 31 日零点为起点，3 月 31 日零点为终点，结果为 `2025-01-31`、`2025-02-28`、`2025-03-31`。默认每一期都从首期加上相应的月数，因此 3 月仍在 31 日出账。设置 `Cumulative: true` 后，每次从上一个候选日期继续计算，2 月 28 日再加一个月就到了 3 月 28 日。
+
+只移动一次时，可调用 `step.AddTo(first)`，检查返回的时间和错误。`Interval` 的 `Years` 和 `Months` 先合并为总月数，目标月没有对应日期时截到月末，再加 `Days` 个当地日历日。跨夏令时切换日沿用 Go 的日历规则。如果跳过整日导致结果停在原地或方向相反，`AddTo` 会返回错误。要经过固定的 24 小时，用 `time.Duration` 和 `first.Add(24 * time.Hour)`。
+
+- `Start` 和 `End` 都必填，按实际时刻比较。默认包含起点，恰好到达终点时也包含终点。用 `ExcludeStart`、`ExcludeEnd` 分别排除对应端点。倒序遍历时让终点早于起点，使用负步长。
+- `Filter` 接收候选时刻，返回 `true` 才输出。如果工作日规则只看日期，可以把同一个函数传给 `Filter` 和 `WorkCalendar.IsWorkday`。`Limit` 限制通过过滤后输出的条数，0 表示只受终点约束。即使全部被过滤，也会在到达范围边界时停止。
+- `Dates()` 按需计算。示例为了返回完整列表才收集结果。只需要首个匹配项时，在循环内处理后直接 `break`，后续日期不会再计算。
+- 步长至少有一项非零，各非零项须同号。端点缺失、年份超出 1 到 9999、步长无效、方向相反、`Limit` 为负或下一步无法沿指定方向推进时，迭代器返回一次零值和错误并停止。每次迭代都应先检查错误。
+
 ### JSON 往返
 
 `UnmarshalJSON` 接受 RFC 3339 时间，`MarshalJSON` 统一输出 UTC 和六位小数。例如 `"2025-02-01T01:02:03.123456789+08:00"` 会输出为 `"2025-01-31T17:02:03.123456Z"`。零值与 JSON `null` 对应。输入格式有误时保留原值并返回错误。
@@ -169,6 +200,23 @@ type Clock struct
     func (Clock).Today() Time
     func (Clock).Tomorrow() Time
     func (Clock).Yesterday() Time
+
+type Interval struct
+    field Interval.Days int
+    field Interval.Months int
+    field Interval.Years int
+    func (Interval).AddTo(t Time) (Time, error)
+
+type Period struct
+    field Period.Cumulative bool
+    field Period.End Time
+    field Period.ExcludeEnd bool
+    field Period.ExcludeStart bool
+    field Period.Filter func(Time) bool
+    field Period.Limit int
+    field Period.Start Time
+    field Period.Step Interval
+    func (Period).Dates() iter.Seq2[Time, error]
 
 type Time struct
     field Time.Time time.Time embedded
