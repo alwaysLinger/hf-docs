@@ -53,6 +53,8 @@ type Value string
 
 `github.com/hyperf/hf/carbon` · [源码](https://github.com/hyperf/hf/tree/main/carbon)
 
+### 按月计算账期
+
 每月 31 日出账，遇到 2 月就取当月最后一天，3 月仍要回到 31 日。用 `AddMonthsNoOverflow(n)` 从原始账单日分别计算每一期。它会保留当地时间，目标月没有这一天时才向前截到月末。
 
 下面的函数接收首期日期、期数偏移量和业务地区。调用方用 `time.LoadLocation("America/New_York")` 加载地区并检查错误。运行环境需提供相应的时区数据。
@@ -69,7 +71,7 @@ func billingDate(first string, n int, loc *time.Location) (string, error) {
 
 以 `2025-01-31` 为首期，传入 `1` 和 `2` 分别得到 `2025-02-28` 和 `2025-03-31`。如果从 2 月 28 日再加一个月，新的起算日是 28 日，结果就会变成 3 月 28 日。
 
-**选择输入方式**
+### 选择输入方式
 
 - 已有 `time.Time` 时，用 `New` 保留地区并截断到微秒。已有时间戳需要转到业务地区时，用 `carbon.New(t.In(loc))`。
 - 带偏移量的时间戳用 `Parse`。它使用 Go 的 `time.RFC3339` 布局。数字偏移量保持固定，即使服务器所在地区有夏令时，也不会影响后续运算。
@@ -78,17 +80,53 @@ func billingDate(first string, n int, loc *time.Location) (string, error) {
 
 `ParseInLocation` 和 `CreateSafe` 都要求非空的 `loc`。三个解析和构造函数出错时均返回零值和错误，请先检查错误再计算日期。
 
-**选择日历规则**
+### 选择日历规则
 
 `AddDays`、`AddWeeks`、`AddMonths` 和 `AddYears` 按当地日历运算，接受负数并返回新值。跨越夏令时切换日时，加一天可能只过去 23 小时。正常进位遵循 `time.Time.AddDate`，例如 2025 年 1 月 31 日加一个月得到 3 月 3 日，2024 年 2 月 29 日加一年得到 2025 年 3 月 1 日。需要保留在目标月内时用 `AddMonthsNoOverflow` 或 `AddYearsNoOverflow`，后者在这个闰日示例中得到 2 月 28 日。遇到时钟跳过或重复的时间，日历运算沿用 Go 的处理规则。
 
+### 按业务地区查询当天订单
+
+先确定业务地区，用同一次时钟读数计算当天起点和下一日起点。假设订单时间按 UTC 存储，下面的函数把两个边界转成 UTC，供查询 `created_at >= ? AND created_at < ?` 使用。将返回值依次绑定到两个参数。相邻两天共用一道边界，下一天零点的订单只计一次。
+
+~~~go
+func orderDay(clock carbon.Clock) (time.Time, time.Time, bool) {
+	start, end := clock.Now().DayBounds()
+	if start.IsZero() || end.IsZero() {
+		return time.Time{}, time.Time{}, false
+	}
+	return start.UTC(), end.UTC(), true
+}
+~~~
+
+生产环境可用 `carbon.Clock{Location: loc}`。测试时给 `NowFunc` 传入返回固定 `time.Time` 的函数。例如地区为纽约，读数为当地 2025 年 3 月 9 日中午，起止时刻应为 `2025-03-09T05:00:00Z` 和 `2025-03-10T04:00:00Z`，相隔 23 小时。到 11 月 2 日，同样的查询覆盖 25 小时。
+
+- `Clock{}` 默认读取系统时钟，使用 UTC。每次调用 `Now`、`Today`、`Yesterday`、`Tomorrow` 或 `IsToday` 各读取一次。跨协程共享时，传入的读取函数也要支持并发。需要同一份时间快照时，先取一次 `Now()`。如果读数为零值，示例返回 `false`，此时应跳过查询。
+- `DayBounds`、`MonthBounds`、`QuarterBounds`、`YearBounds` 返回当地周期起点和下个周期起点。`WeekBounds(time.Monday)` 以周一为首日，传入无效的星期会返回错误。零值返回两个空边界。午夜跳时取当天第一个有效时刻，午夜重复取第一次。整天被跳过时，昨天和明天按实际存在的相邻日期计算。用上界排除下一周期，无需根据数据库精度减去一微秒。
+- `t.InRange(start, end)` 按实际时刻判断是否在 `[start, end)` 内。任一值缺失、起止相同或倒置都返回 `false`。`t.IsSameDay(other)` 把两个时间都放在 `t` 的地区比较，交换顺序可能改变结果。`clock.IsToday(t)` 以时钟地区为准。
+- `IsWeekend` 判断当地是否为周六或周日，`IsLeapYear` 判断当地年份是否为闰年。`ToDateString` 和 `ToDateTimeString` 分别按当地日期和精确到秒的日期时间输出，如 `2025-03-09` 和 `2025-03-09 12:00:00`。自定义显示仍用 Go 的 `Format`。零值的日期判断均返回 `false`，这两个格式化方法返回空字符串。
+
+如果某个端点恰好是 Go 零值，或历史回拨把同一周期拆成不连续的两段，区间方法会返回两个零值。比如 `America/St_Johns` 在 2009 年 11 月 1 日 00:01 回拨到前一日 23:01，这两个当地日期都无法用单一区间准确查询。此时不要直接绑定零值。查询历史报表时需要按实际时区变化分段处理。
+
+### JSON 往返
+
 `UnmarshalJSON` 接受 RFC 3339 时间，`MarshalJSON` 统一输出 UTC 和六位小数。例如 `"2025-02-01T01:02:03.123456789+08:00"` 会输出为 `"2025-01-31T17:02:03.123456Z"`。零值与 JSON `null` 对应。输入格式有误时保留原值并返回错误。
+
+### Carbon 公开声明
 
 ~~~text
 func CreateSafe(year int, month time.Month, day int, hour int, minute int, second int, microsecond int, loc *time.Location) (Time, error)
 func New(t time.Time) Time
 func Parse(value string) (Time, error)
 func ParseInLocation(layout string, value string, loc *time.Location) (Time, error)
+
+type Clock struct
+    field Clock.Location *time.Location
+    field Clock.NowFunc func() time.Time
+    func (Clock).IsToday(t Time) bool
+    func (Clock).Now() Time
+    func (Clock).Today() Time
+    func (Clock).Tomorrow() Time
+    func (Clock).Yesterday() Time
 
 type Time struct
     field Time.Time time.Time embedded
@@ -99,7 +137,18 @@ type Time struct
     func (Time).AddWeeks(n int) Time
     func (Time).AddYears(n int) Time
     func (Time).AddYearsNoOverflow(n int) Time
+    func (Time).DayBounds() (start Time, end Time)
+    func (Time).InRange(start Time, end Time) bool
+    func (Time).IsLeapYear() bool
+    func (Time).IsSameDay(other Time) bool
+    func (Time).IsWeekend() bool
     func (Time).MarshalJSON() ([]byte, error)
+    func (Time).MonthBounds() (start Time, end Time)
+    func (Time).QuarterBounds() (start Time, end Time)
+    func (Time).ToDateString() string
+    func (Time).ToDateTimeString() string
+    func (Time).WeekBounds(first time.Weekday) (start Time, end Time, err error)
+    func (Time).YearBounds() (start Time, end Time)
 ~~~
 
 ## translation

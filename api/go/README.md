@@ -5,6 +5,7 @@
 | 我想确认 | 从这里查 |
 | --- | --- |
 | PATCH 传入 `false` 时如何与省略字段区分 | [`web.Optional.Get`](http.md#请求绑定和上传) · [请求示例](../../web/request.md#用-patch-区分省略和零值) |
+| 怎样按当地日期查询跨夏令时的订单 | [时钟和日历区间](utilities.md#按业务地区查询当天订单) |
 | 每月 31 日出账，2 月和 3 月分别取哪一天 | [从首期日期计算账期](utilities.md#carbon) |
 | 如何分批导出记录，回调出错后会怎样 | [`database.Repository.ChunkByID`](database.md#仓储与查询) · [导出示例](../../data/database.md#按主键分批处理) |
 | 事务返回了错误，是否还能重试扣款 | [`transaction.Outcome` 和 `Scope`](database.md#databasetransaction) · [显式事务](../../data/database.md#显式事务) |
@@ -77,7 +78,7 @@
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF c6ad340 的公开声明](https://github.com/hyperf/hf/blob/c6ad340d972aa3ba8dd1b88ef5368237d30be861/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF c77ed9e 的公开声明](https://github.com/hyperf/hf/blob/c77ed9ec9fb34fc1af9e47e67a7b9ee47d424b1d/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
@@ -115,7 +116,7 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`aspect`](aop.md#aspect) | 组合强类型切面与调用链 | 切面与代码生成 |
 | [`cache`](cache.md#cache) | Redis 缓存读写、提前刷新与租约 | 缓存与存储 |
 | [`cache/lru`](cache.md#cachelru) | 进程内字节缓存、过期与淘汰 | 缓存与存储 |
-| [`carbon`](utilities.md#carbon) | 解析日期、校验当地时间和计算月末账期 | 集合与常用工具 |
+| [`carbon`](utilities.md#carbon) | 解析日期、计算月末账期和按当地日历查询 | 集合与常用工具 |
 | [`codec/json`](utilities.md#codecjson) | 读写单个 JSON 文档，保留大整数精度 | 集合与常用工具 |
 | [`collection`](utilities.md#collection) | 转换、分组和筛选集合 | 集合与常用工具 |
 | [`components/database`](database.md#componentsdatabase) | 装配数据库连接和读写池 | 数据库与事务 |
