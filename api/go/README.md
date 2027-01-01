@@ -9,6 +9,7 @@
 | 怎样按当地日期查询跨夏令时的订单 | [时钟和日历区间](utilities.md#按业务地区查询当天订单) |
 | 如何逐月列出账单日，遇到 2 月后仍保留原出账日 | [按日历间隔遍历账期](utilities.md#按日历间隔遍历账期) |
 | 每月 31 日出账，2 月和 3 月分别取哪一天 | [从首期日期计算账期](utilities.md#carbon) |
+| 订单未支付时，怎样把支付时间写成 SQL `NULL` | [`carbonsql.NullTime` 的读写规则](utilities.md#carboncarbonsql) |
 | 如何分批导出记录，回调出错后会怎样 | [`database.Repository.ChunkByID`](database.md#仓储与查询) · [导出示例](../../data/database.md#按主键分批处理) |
 | 事务返回了错误，是否还能重试扣款 | [`transaction.Outcome` 和 `Scope`](database.md#databasetransaction) · [显式事务](../../data/database.md#显式事务) |
 | 如何处理已提交但还没发出的通知 | [`queue/outbox.Store`](queue.md#queueoutbox) · [补发示例](../../services/queue.md#用事务-outbox-补发通知) |
@@ -80,7 +81,7 @@
 
 ## 确认应用实际使用的版本
 
-本页对应 [HF c18fc27 的公开声明](https://github.com/hyperf/hf/blob/c18fc27804aeb3826774b68fb5e32aab2d48d1e3/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
+本页对应 [HF 806b51b 的公开声明](https://github.com/hyperf/hf/blob/806b51bf1b044d7a4a7bb644989c9f8de5441a68/internal/apicheck/testdata/api.txt)。分组页中的源码链接跟随框架主线。已创建的应用可能使用随附运行时、本地替换或固定版本，升级 CLI 不会自动升级它们。
 
 在应用模块根目录执行下列命令。第一条显示模块版本及替换路径，后两条分别查类型和方法。找不到标识符时，先对照当前依赖和[升级说明](../../quick-start/install.md)，不要仅凭 CLI 版本判断。
 
@@ -119,6 +120,7 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | [`cache`](cache.md#cache) | Redis 缓存读写、提前刷新与租约 | 缓存与存储 |
 | [`cache/lru`](cache.md#cachelru) | 进程内字节缓存、过期与淘汰 | 缓存与存储 |
 | [`carbon`](utilities.md#carbon) | 解析日期、按当地日历查询、遍历账期和计算工作日 | 集合与常用工具 |
+| [`carbon/carbonsql`](utilities.md#carboncarbonsql) | 用 `carbon.Time` 读写可空的 SQL 时间列 | 集合与常用工具 |
 | [`codec/json`](utilities.md#codecjson) | 读写单个 JSON 文档，保留大整数精度 | 集合与常用工具 |
 | [`collection`](utilities.md#collection) | 转换、分组和筛选集合 | 集合与常用工具 |
 | [`components/database`](database.md#componentsdatabase) | 装配数据库连接和读写池 | 数据库与事务 |
