@@ -89,7 +89,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | [日志、指标与追踪](api/go/telemetry.md) | 记录业务操作并按需导出追踪数据。 |
 | [Sentry 异常上报](api/go/sentry.md) | 配置上报客户端、应用集成与关闭策略。 |
 | [应用测试](api/go/testing.md) | 测试真实入口并替换部分外部依赖。 |
-| [集合与常用工具](api/go/utilities.md) | 用 Carbon [计算当地日期范围](api/go/utilities.md#按业务地区查询当天订单)、[逐月列出账单日](api/go/utilities.md#按日历间隔遍历账期)、[按工作日推算发货时间](api/go/utilities.md#计算日期差和工作日)或[读写可空的支付时间](api/go/utilities.md#carboncarbonsql)。处理集合、文本、数字和业务标识，或用 [`codec/json`](api/go/utilities.md#codecjson) 读写 JSON。 |
+| [集合与常用工具](api/go/utilities.md) | 用 Carbon [计算当地日期范围](api/go/utilities.md#按业务地区查询当天订单)、[逐月列出账单日](api/go/utilities.md#按日历间隔遍历账期)、[按工作日推算发货时间](api/go/utilities.md#计算日期差和工作日)、[读写可空的支付时间](api/go/utilities.md#carboncarbonsql)或[用中英文显示日期和相对时间](api/go/utilities.md#carbonlocale)。处理集合、文本、数字和业务标识，或用 [`codec/json`](api/go/utilities.md#codecjson) 读写 JSON。 |
 
 ## 参与维护
 

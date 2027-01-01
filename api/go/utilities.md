@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-[`collection`](#collection) · [`stringable`](#stringable) · [`carbon`](#carbon) · [`carbon/carbonsql`](#carboncarbonsql) · [`translation`](#translation) · [`constants`](#constants) · [`codec/json`](#codecjson) · [`snowflake`](#snowflake) · [`rpn`](#rpn)
+[`collection`](#collection) · [`stringable`](#stringable) · [`carbon`](#carbon) · [`carbon/carbonsql`](#carboncarbonsql) · [`carbon/locale`](#carbonlocale) · [`translation`](#translation) · [`constants`](#constants) · [`codec/json`](#codecjson) · [`snowflake`](#snowflake) · [`rpn`](#rpn)
 
 ## collection
 
@@ -297,6 +297,82 @@ field NullTime.Valid bool
 func (*NullTime).Scan(src any) error
 func (NullTime).Value() (database/sql/driver.Value, error)
 type NullTime struct
+~~~
+
+## carbon/locale
+
+`github.com/hyperf/hf/carbon/locale` · [源码](https://github.com/hyperf/hf/tree/main/carbon/locale)
+
+### 按用户的语言和时区显示订单更新时间
+
+订单列表显示“5分钟前”，详情页显示更新时的当地日期和时间。用同一个 `locale.Formatter` 生成这两段文字。每个请求分别传入语言和[时钟](#按业务地区查询当天订单)，无需修改全局设置。
+
+~~~go
+import (
+	"time"
+
+	"github.com/hyperf/hf/carbon"
+	"github.com/hyperf/hf/carbon/locale"
+)
+
+func orderStatus(updated carbon.Time, lang string, clock carbon.Clock) (string, string, error) {
+	f := locale.Formatter{Locale: lang, Clock: clock, JustNow: 10 * time.Second}
+	relative, err := f.DiffForHumans(updated)
+	if err != nil {
+		return "", "", err
+	}
+	local, err := f.ISOFormat(updated, "LL dddd HH:mm")
+	if err != nil {
+		return "", "", err
+	}
+	return relative, local, nil
+}
+~~~
+
+测试时，让 `clock.NowFunc` 固定返回 `2025-01-31T16:07:00Z`，把 `clock.Location` 设为 `time.FixedZone("UTC+8", 8*60*60)`。订单更新于 `2025-01-31T16:02:00Z`，此时当地已是 2 月 1 日。检查错误后，按下表核对两个返回值。
+
+| `lang` | 列表 | 详情 |
+| --- | --- | --- |
+| `zh-CN` | `5分钟前` | `2025年2月1日 星期六 00:02` |
+| `en` | `5 minutes ago` | `February 1, 2025 Saturday 00:02` |
+
+`Locale` 不区分大小写。语言标记为 `zh` 或以 `zh-`、`zh_` 开头时使用简体中文。留空或传入其他语言标记时使用英文。语言和时区分别设置，`Clock.Location` 为 `nil` 时使用 UTC。多个协程共享同一个格式化器时，`Clock.NowFunc` 也要支持并发调用。
+
+### 控制何时显示“刚刚”
+
+`DiffForHumans` 读取一次时钟，按微秒精度比较两个时刻。两者相同或相差的时长严格小于 `JustNow` 时，返回“刚刚”或 `just now`。示例中，早或晚 9 秒都显示“刚刚”，恰好相差 10 秒则显示“10秒前”或“10秒后”。`JustNow` 为零时，只有相同的时刻才显示“刚刚”。负值会导致错误。
+
+超出“刚刚”的范围后，按实际经过的时长，从秒、分钟、小时、天和周中选取最大的完整单位，舍去余数。不到 1 秒按 1 秒显示。英文区分单复数和方向，过去 1 小时 59 分钟显示为 `1 hour ago`，未来 2 小时显示为 `2 hours from now`。
+
+一天按 24 小时，一周按 7 天，更长的间隔仍用周表示。例如 31 天前显示为 `4 weeks ago`。需要按当地日期或账月统计时，改用[日期差方法](#计算日期差和工作日)。
+
+### 选择日期模板
+
+`ISOFormat` 只使用 `Clock.Location` 转换时区，不读取当前时间。模板支持下表中的 PHP Carbon `isoFormat` 标记。各列沿用上例的订单时间。
+
+| 标记 | 含义 | 中文 | 英文 |
+| --- | --- | --- | --- |
+| `L` | 短日期 | `2025/02/01` | `02/01/2025` |
+| `LL` | 长日期 | `2025年2月1日` | `February 1, 2025` |
+| `MMMM` | 月份全称 | `二月` | `February` |
+| `dddd` | 星期全称 | `星期六` | `Saturday` |
+| `YYYY-MM-DD` | 四位年、两位月和日 | `2025-02-01` | `2025-02-01` |
+| `M/D` | 月和日不补零 | `2/1` | `2/1` |
+| `HH:mm:ss` | 24 小时制的时、分、秒 | `00:02:00` | `00:02:00` |
+
+中文和标点可直接写在模板中。要原样输出英文字母，用方括号括起来，例如 `YYYY-MM-DD[T]HH:mm:ss` 得到 `2025-02-01T00:02:00`。使用 Go 布局时，直接调用 `time.Time.Format`。
+
+模板必须是非空的 UTF-8 字符串。遇到不支持的标记（如 `MMM`）、未加方括号的英文字面量、方括号不配对或嵌套时，`ISOFormat` 返回空字符串和错误。
+
+如果时刻缺失，或转到指定地区后年份超出 1 到 9999，两个方法都会返回空字符串和错误。`DiffForHumans` 对时钟读数做同样的检查。订单尚未更新时，可在调用前检查 `updated.IsZero()` 并隐藏更新时间。
+
+~~~text
+field Formatter.Clock carbon.Clock
+field Formatter.JustNow time.Duration
+field Formatter.Locale string
+func (Formatter).DiffForHumans(t carbon.Time) (string, error)
+func (Formatter).ISOFormat(t carbon.Time, pattern string) (string, error)
+type Formatter struct
 ~~~
 
 ## translation
