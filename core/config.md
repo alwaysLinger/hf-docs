@@ -318,6 +318,105 @@ GOWORK=off GOTOOLCHAIN=local go test -race -count=1 -v ./configcenter -run '^Tes
 
 确认 `rollback`、`manual`、`wait` 和 `backoff` 等子测试均通过。用真实服务联调时，可在回调中统计成功应用次数，连续发布一份不符合业务规则的配置和一份有效配置，确认只有后者增加计数。
 
+## 从 etcd 前缀更新业务配置
+
+商店在 `/shop/limit` 保存必需的下单上限，在 `/shop/banner` 保存可选的促销文案。应用每次刷新只调一次 [`Etcd.Prefix`](../api/go/configuration.md#etcd-前缀读取)，从同一份结果里按完整键取值。删除文案后，下一次刷新成功时，应用应同步清除旧文案。
+
+| 远端操作 | 刷新后读到的 `shop` | 累计生效次数 |
+| --- | --- | --- |
+| 先写 `banner`，再写 `limit`，随后首次刷新 | `{"limit":10,"offer":"sale"}` | 1 |
+| 写入未选中的键，或用相同内容重写 `limit` | `{"limit":10,"offer":"sale"}` | 1 |
+| 删除 `banner` | `{"limit":10}` | 2 |
+| 恢复 `banner` | `{"limit":10,"offer":"sale"}` | 3 |
+| 删除必需的 `limit` | 刷新返回 `ErrNotFound`，保留上一份配置 | 3 |
+
+删除较早写入的文案不会改变 `limit` 的修订号，取剩余键中最大的 `mod_revision` 会漏掉这次删除。用集群的全局修订号又会把无关写入算成变更。下面的[商店示例](https://github.com/hyperf/hf/blob/main/configcenter/etcd_mapping_test.go)用 `SourceFunc` 先挑选并验证字段，再对即将提交的 JSON 字节计算版本。
+
+~~~go
+type shopField struct {
+	key, name string
+	required  bool
+}
+
+func shopSource(e configcenter.Etcd, prefix string, fields ...shopField) (configcenter.Source, error) {
+	if prefix == "" || len(fields) == 0 {
+		return nil, configcenter.ErrInvalid
+	}
+	fields = slices.Clone(fields)
+	names := make([]string, len(fields))
+	for i, f := range fields {
+		if !strings.HasPrefix(f.key, prefix) || strings.Contains(f.name, ".") {
+			return nil, configcenter.ErrInvalid
+		}
+		names[i] = "shop." + f.name
+	}
+	if config.CheckMounts(names...) != nil {
+		return nil, configcenter.ErrInvalid
+	}
+
+	return configcenter.SourceFunc(func(ctx context.Context) (configcenter.Snapshot, error) {
+		rows, err := e.Prefix(ctx, prefix)
+		if err != nil {
+			return configcenter.Snapshot{}, err
+		}
+		next := make(map[string]json.RawMessage)
+		for _, f := range fields {
+			row, ok := rows[f.key]
+			if !ok {
+				if f.required {
+					return configcenter.Snapshot{}, configcenter.ErrNotFound
+				}
+				continue
+			}
+			if !utf8.Valid(row.Data) || !json.Valid(row.Data) {
+				return configcenter.Snapshot{}, configcenter.ErrInvalid
+			}
+			next[f.name] = row.Data
+		}
+		// Marshal sorts map keys. Only the selected content identifies a release.
+		data, err := json.Marshal(next)
+		if err != nil || len(data) > 1<<20 {
+			return configcenter.Snapshot{}, configcenter.ErrInvalid
+		}
+		if err := ctx.Err(); err != nil {
+			return configcenter.Snapshot{}, err
+		}
+		return configcenter.Snapshot{Version: fmt.Sprintf("%x", sha256.Sum256(data)), Data: data}, nil
+	}), nil
+}
+~~~
+
+`shopField` 和 `shopSource` 都由应用定义。指定完整键、单层别名和必需标记，别名遵循配置仓库的小写蛇形命名规则，不允许重名或带点。初始化时可这样声明映射。
+
+~~~go
+src, err := shopSource(configcenter.Etcd{URL: endpoint}, "/shop/",
+	shopField{"/shop/banner", "offer", false},
+	shopField{"/shop/limit", "limit", true},
+)
+if err != nil {
+	return err
+}
+~~~
+
+把 `src` 交给 `configcenter.NewWithHistory`。回调先用 `config.ParseProfile` 解析整份快照，确认 `limit` 是正整数且存在的 `offer` 是字符串，再一次调用 `repo.Set("shop", next)` 替换整个根。逐个写入新字段会留下已删除的文案。每个请求只取一次 `repo.Get("shop", nil)`，避免跨版本读取。首次刷新失败时停止启动。
+
+只有完整范围才能参与映射。全部字段都可选时，空范围可以生成 `{}`。示例限制输出为 1 MiB。外层别名按顺序编码，返回行的顺序不影响版本。`json.RawMessage` 保留数值表示，若改用嵌套 JSON，内部对象的键顺序变化也可能改变版本。
+
+### 在独立应用中运行
+
+在 HF 主线源码根目录运行以下命令。它会在临时目录创建应用，并用本地 HTTP 服务检查每轮只有一次范围请求。
+
+~~~sh
+work=$(mktemp -d)
+GOWORK=off GOTOOLCHAIN=local go build -o "$work/hf" ./cmd/hf
+"$work/hf" new "$work/shop" example.org/shop
+mkdir "$work/shop/policy"
+cp configcenter/etcd_mapping_test.go "$work/shop/policy/"
+(cd "$work/shop" && GOWORK=off GOTOOLCHAIN=local go test -race -count=1 -v ./policy)
+~~~
+
+确认 `TestEtcdMapping` 的 `refresh`、`invalid`、`empty` 和 `cancel` 均通过。在 Linux amd64 上还可从框架根目录运行 `bash .github/checks/services/registry-config.sh`，用独立的 etcd 3.5.21 实例验证。检查 `TestLiveEtcdMapping` 通过，删除前后的最大修订号相同。加上本地回退和恢复，回调成功生效五次。
+
 ## 设置受管 HTTP 时限
 
 `kernel.RunContext` 启动的 HTTP 服务会在 Boot 后确定以下网络时限。配置文件用 Go 时长字符串，Go 提供器也可用 `time.Duration`。负值和缺少单位的非零数字会使启动失败。设为 `"0s"` 可单独关闭一项。请求头另有 5 秒上限。
