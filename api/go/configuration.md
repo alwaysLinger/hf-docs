@@ -115,7 +115,9 @@ type SourceFunc func(context.Context) (Snapshot, error)
 
 ### Apollo 长轮询
 
-当前主线的 [`Center.RunApollo`](../../core/config.md#等待-apollo-配置变更) 只用于直接传给中心的单个 `Apollo` 或非空 `*Apollo`。配置源类型不匹配、地址或命名空间等参数无效、`retry <= 0` 时返回 `ErrInvalid`。它与 `Run` 共用同一个运行标记，同时启动第二个循环会返回 `ErrRunning`。应用持有客户端，运行期间不要修改源或客户端。
+当前主线的 [`Center.RunApollo`](../../core/config.md#等待-apollo-配置变更) 只用于直接传给中心的单个 `Apollo` 或非空 `*Apollo`。它与 `Run` 共用同一个运行标记，同时启动第二个循环会返回 `ErrRunning`。应用持有客户端，运行期间不要修改源或客户端。
+
+配置源类型不匹配、`retry <= 0`、应用或命名空间标识不合要求、服务 URL 未通过格式检查时，调用会直接返回 `ErrInvalid`。URL 必须使用 HTTP 或 HTTPS，包含主机名，且不带用户信息、查询参数或片段。通过格式检查只说明可以尝试请求。建连时才发现的端口错误和其他网络错误会进入重试流程。
 
 每次启动先刷新配置，成功后用通知 ID `-1` 开始等待。等待期间可手动刷新或回退。收到更大的通知 ID 后，中心串行检查固定状态并用最新接受的 releaseKey 读取配置。通知 ID 决定下一次等待的起点，releaseKey 标识本地已接受的配置。
 
