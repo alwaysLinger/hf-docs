@@ -129,6 +129,8 @@ go run . serve 127.0.0.1:19506
 
 即使 `sampled=false`，操作也会计入指标并写入结构化日志。比较两者时注意单位，日志 `duration_us` 用微秒，Prometheus 直方图用秒。框架日志只记录限定字段。记录业务原因时，可用 `telemetry.Current(ctx).RequestID` 取得请求编号，或用 `telemetry.Correlate(ctx, log)` 创建仅供当前请求使用的日志实例。正文和自定义属性要自行脱敏，避免记录原始负载、口令或数据库连接串。
 
+使用 `github.com/hyperf/hf/errors` 时，`*errors.Error` 与 `errors.Wrap` 原生实现 `slog.LogValuer`，传入 `slog` 后直接输出结构化 `code`、`reason`、`domain`、`message` 和 `meta` 分组；若经标准库 `fmt.Errorf("%w", err)` 包装，使用 `errors.LogAttr(err)` 保留分组结构，方便在 `slog.HandlerOptions.ReplaceAttr` 中按 `meta` 分组统一脱敏敏感键。详见 [结构化日志与字段脱敏](../api/go/errors.md#结构化日志与字段脱敏)。
+
 将链路导出到 OpenTelemetry Collector 时，需要引用含 `telemetry/otel` 和 `telemetry/otlp` 的完整框架模块。默认骨架随附的精简运行时不含这两个包。
 
 1. 用 `otlp.New` 创建导出器，填写含完整路径的接收地址，例如 `http://127.0.0.1:4318/v1/traces`。只有数字回环 IP 可以使用明文 HTTP，其他地址须用 HTTPS。
