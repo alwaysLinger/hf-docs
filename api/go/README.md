@@ -67,6 +67,7 @@
 | `session` | [`web/session`](http.md#websession) | `session.New`、`*session.Manager` |
 | `provider` | [`config/provider`](configuration.md#configprovider) | `provider.AssembleContext`、`provider.Component` |
 | `orm/modelcache` | [`modelcache`](cache.md#modelcache) | `modelcache.New`、`modelcache.NewInvalidations` |
+| `aop/runtime` | 内部实现（`aop/internal/runtime`） | 业务源码统一使用 [`aop`](aop.md#aop)，单测切面使用 [`aop/aoptest`](aop.md#aopaoptest) |
 
 在应用副本中[核对并更新实际依赖](#确认应用实际使用的版本)，同步修改业务代码、组件和测试中的导入与调用。将 `viewengine.Blade(files)` 改为 `blade.New(files)`。同一文件还要使用标准库 `encoding/json` 时，用 `import hfjson "github.com/hyperf/hf/codec/json"` 区分两个包。
 
@@ -120,7 +121,6 @@ go doc github.com/hyperf/hf/database.Repository.ChunkByID
 | --- | --- | --- |
 | [`aop`](aop.md#aop) | 绑定目标、传递注解与[限定 Point 的使用范围](../../core/aop.md#132-完整限制清单) | 切面与代码生成 |
 | [`aop/aoptest`](aop.md#aopaoptest) | 脱离织入独立单测切面 | 切面与代码生成 |
-| [`aop/runtime`](aop.md#aopruntime) | 编译期织入生成的运行时帧与槽位 | 切面与代码生成 |
 | [`aspect`](aop.md#aspect) | 组合强类型切面与调用链 | 切面与代码生成 |
 | [`cache`](cache.md#cache) | Redis 缓存读写、提前刷新与租约 | 缓存与存储 |
 | [`cache/lru`](cache.md#cachelru) | 进程内字节缓存、过期与淘汰 | 缓存与存储 |

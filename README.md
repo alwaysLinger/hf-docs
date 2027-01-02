@@ -38,7 +38,7 @@ HF 是一个 Go 应用框架。同一个业务方法可以处理 HTTP 请求，�
 | 在一次调用内传值、并行执行任务 | [调用上下文与并行任务](core/context.md) |
 | 让多个监听器处理同一事件、[选择首次发布的时机](core/events.md#选择首次发布的时机)、[按需构造事件](core/events.md#按需构造事件) | [事件与监听器](core/events.md) |
 | 筛选、分组或转换一批数据 | [集合](core/collection.md) |
-| 为多个方法加上相同的检查或日志 | [编译期 AOP（`aop`）](core/aop.md) · [传递 Point 的限制](core/aop.md#132-完整限制清单) · [跨包复用与第三方织入](core/aop.md#10-跨包复用与无侵入织入第三方依赖hfaop) · [Redis 绑定示例](core/aop.md#103-直接切入第三方依赖完整示例go-redisv9) · [切面包装生成（`aspect`）](core/aspect.md) · [同步快照](core/aop.md#141-常用-cli-命令) · [检查绑定](core/aop.md#142-hf-aop-check-静态检查与-json-输出) · [迁移指南](core/aop-migration.md) |
+| 为多个方法加上相同的检查或日志 | [编译期 AOP（`aop`）](core/aop.md) · [传递 Point 的限制](core/aop.md#132-完整限制清单) · [跨包与第三方库织入](core/aop.md#10-跨包复用无侵入织入第三方库与-15-个真实库实战) · [15 个第三方库实战](core/aop.md#103-真实第三方库与生成代码实战15-个-ci-实测案例) · [切面包装生成（`aspect`）](core/aspect.md) · [同步快照](core/aop.md#141-常用-cli-命令) · [检查绑定](core/aop.md#142-hf-aop-check-静态检查与-json-输出) · [迁移指南](core/aop-migration.md) |
 
 ## 数据访问
 

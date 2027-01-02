@@ -17,7 +17,7 @@ HF 的编译期 AOP（`github.com/hyperf/hf/aop`）通过 Go `-toolexec` 与临�
 7. [结构体注解、动态提供者与跨包监听](#7-结构体注解动态提供者与跨包监听)
 8. [批量匹配、优先级、泛型与 Go 1.27 泛型方法](#8-批量匹配优先级泛型与-go-127-泛型方法)
 9. [`p` 的各种传递写法与快慢双轨降档](#9-p-的各种传递写法与快慢双轨降档)
-10. [跨包复用与无侵入织入第三方依赖（`.hf/aop`）](#10-跨包复用与无侵入织入第三方依赖hfaop)
+10. [跨包复用、无侵入织入第三方库与 15 个真实库实战](#10-跨包复用无侵入织入第三方库与-15-个真实库实战)
 11. [切面单测（`aop/aoptest`）与端到端测试](#11-切面单测aopaoptest与端到端测试)
 12. [如何写出 0 分配最高性能切面](#12-如何写出-0-分配最高性能切面)
 13. [已知使用限制与上线检查清单](#13-已知使用限制与上线检查清单)
@@ -54,14 +54,14 @@ HF 的编译期 AOP（`github.com/hyperf/hf/aop`）通过 Go `-toolexec` 与临�
 | 注解传回调，如 `#[RateLimit(key: [Key::class, 'build'])]` | `aop.WithAnnotation(func() A { ... })`、`func(aop.Meta) A { ... }`，或在注解结构体字段里直接带函数 |
 | `$annotations = [RateLimit::class]` 切面监听注解 | `aop.OnAnnotation[Limit](aspect, opts...)`（支持跨包监听） |
 | `$p->getAnnotationMetadata()->method[RateLimit::class]` | `cfg, ok := aop.Annotation[Limit](p)` |
-| 给 `vendor/` 第三方包加切面（生成代理类） | 在应用根目录 `.hf/aop/<import-path>/bind.go` 声明 `aop.Weave`（不改 `go.mod` 与本地模块缓存） |
+| 给 `vendor/` 第三方包加切面（生成代理类） | 直接在模块任意 Go 源码写 `aop.Weave((*pkg.Type).Method, ...)` 或 `aop.Match("...").In(pkgPath)`（不改 `go.mod` 与本地模块缓存） |
 | 启动时扫描生成代理类，依赖 `runtime/container/proxy` | 编译期通过 `hf test` / `hf go` / `hf build` 织入；关键绑定用 `aop.Require(...)` 防止原生 `go build` 静默跳过 |
 
 ---
 
 ## 3. 全部公开 API 直白速查
 
-`aop` 包只暴露极简的业务接口，全部代码不到 150 行；`aop/aoptest` 用于脱离织入的独立单测；`aop/runtime` 供编译器生成的包装代码调用，业务源码只需导入 `github.com/hyperf/hf/aop`。
+`aop` 包只暴露极简的业务接口（8 个类型、14 个函数）；`aop/aoptest` 用于脱离织入的独立单测；编译器生成代码所用的内部运行时帧与槽位已收归 `aop/internal/runtime`，不对外暴露，业务源码只需导入 `github.com/hyperf/hf/aop`。
 
 ### 3.1 `aop` 绑定、匹配与切面契约
 
@@ -78,7 +78,7 @@ HF 的编译期 AOP（`github.com/hyperf/hf/aop`）通过 Go `-toolexec` 与临�
 | `aop.WithPriority(priority)` | 设置本条声明直接指定的切面优先级（编译期 `int` 常量，默认 `0`，数值越大越靠外） |
 | `aop.WithRequireContext()` | 选项版签名约束，要求命中的每个目标首个非接收者参数为 `context.Context` |
 | `aop.WithRequireError()` | 选项版签名约束，要求命中的每个目标末尾返回 `error` |
-| `aop.Match(patterns...).Exclude(patterns...)` | 在当前包内按通配符 `*`（不跨 `.`）批量选择函数或方法，并排除指定目标 |
+| `aop.Match(patterns...).In(pkgPath).Exclude(patterns...)` | 按通配符 `*`（不跨 `.`）批量选择函数或方法；省略 `In` 时匹配当前包，加上 `In(pkgPath)` 可跨包或匹配第三方包（含未导出类型/私有方法）；`In` 与 `Exclude` 可按任意顺序链式调用 |
 | `aop.OnAnnotation[A](aspect, opts...)` | 注册注解监听器；任何附着了结构体注解 `A` 的目标自动触发 `aspect`（支持跨包） |
 | `type UnhandledError` | 无 `error` 返回值的目标若有错误逃逸出最外层切面，将以此类型 panic（支持 `errors.Unwrap`） |
 
@@ -792,7 +792,7 @@ PRIORITY  SOURCE   ASPECT     DEFINED            WOVEN              ACCESS
 
 ---
 
-## 10. 跨包复用与无侵入织入第三方依赖（`.hf/aop`）
+## 10. 跨包复用、无侵入织入第三方库与 15 个真实库实战
 
 ### 10.1 跨包复用切面（策略包 → 业务包）
 
@@ -861,27 +861,30 @@ var _ = aop.Require(aop.Weave(
 
 ### 10.2 确定切面的目标模块
 
-先区分切面目标属于当前应用模块、第三方依赖模块，还是外部独立组件：
+无论目标是当前包、同模块兄弟包、生成代码（如 `gorm/gen`）还是 `GOMODCACHE` 中的第三方模块依赖，都直接在应用模块的任意 Go 源码中用同一套 `aop.Weave` 声明，不再需要 `.hf/aop/` 目录：
 
-| 绑定来源 | 构建与检查行为 |
+- **直接传跨包符号**：`aop.Weave((*grpc.ClientConn).Invoke, ...)`、`aop.Weave(zap.Stringers[time.Duration], ...)`。适合目标类型与方法均已导出的场景，享完整 IDE 跳转和编译期类型检查。
+- **使用 `Match(...).In(pkgPath)`**：`aop.Weave(aop.Match("cmdable.Get").In("github.com/redis/go-redis/v9"), ...)`。适合批量匹配，或直接切入目标包里的**未导出类型、未导出方法与私有函数**（如 `go-redis` 的 `cmdable.Get`、`echo/v4` 的 `context.JSON`、`zerolog` 的 `Event.msg`、`gorm/gen` 生成的 `itemDo.First`）。`In` 与 `Exclude` 可按任意顺序链式调用，每个规则链最多包含一个 `In`，参数须为编译期字符串常量。
+
+编译期间，HF 在临时 overlay 中将跨包规则合成为目标包的虚拟绑定文件，原始源码、`go.mod` 与 `GOMODCACHE` 全程保持只读不变。跨包规则需要满足以下边界：
+
+| 规则维度 | 行为与限制 |
 | --- | --- |
-| 应用模块内源码声明 `aop.Weave` / `aop.Require` | 随 `hf go` / `hf test` / `hf build` 织入；源码中的 `Require` 在原生 `go build` 启动时 panic |
-| 应用根目录 `.hf/aop/<import-path>/bind.go` | 无侵入织入本模块包或第三方依赖（含 `hf go run main.go` 显式文件模式）；原生 `go build` 忽略 `.hf/aop`，外部 `Require` 仅在走 HF 工具链或 `hf aop check` 时生效 |
-| 外部组件源码自行声明的 `aop.Require` / 可选绑定 | 应用不会自动织入独立组件模块内部的绑定；组件内 `Require` 在生成/检查/构建时报错，可选绑定报 `dependency_binding` 警告（`--strict` 拒绝） |
+| 目标范围 | 支持当前构建依赖图内的任意模块包（本模块兄弟包、工作区其他模块、第三方依赖）；**不支持 Go 标准库与非模块包** |
+| 符号与常量引用 | 跨包 `Weave` 不能引用声明包的包级变量、包级函数或包级自定义类型；支持包级常量（含 `time.Duration`、枚举等导出具名基础类型常量）、本地/重导出类型别名（含嵌套别名）以及外部包导出切面与注解 |
+| 导入环检查 | 目标包织入时会引入切面或注解所在的包；若该包反过来依赖目标包形成导入环，HF 会在编译前直接报错并打印完整环路路径。把切面抽到不依赖目标包的独立包即可解除 |
+| `aop.Require` 防漏 | 因为跨包规则就写在应用自己的 Go 源码中，用 `aop.Require(...)` 包住后，哪怕目标在第三方依赖里，原生 `go test` / `go build` 也会在包初始化阶段立即 panic |
+| 外部测试绑定 | 在 `package foo_test` 中对被测包 `foo` 写的跨包 `Weave` 会自动仅作用于 `foo` 的测试变体，可引用 `export_test.go` 导出的符号 |
+| 独立组件与子模块归属 | 应用不会自动织入外部独立组件模块内部声明的绑定（组件内 `Require` 会报错，可选绑定报 `dependency_binding` 警告，`--strict` 拒绝）；应用需要增强组件或依赖时，直接在应用模块源码里写跨包 `aop.Weave` 即可。用 `hf go run main.go` 指定显式文件时，HF 按源文件所在目录最近的 `go.mod` 判断归属 |
+| 历史 `.hf/aop/` 目录 | 已彻底移除；项目或工作区根目录若仍存在 `.hf/aop/` 下的 `.go` 文件，构建与检查会直接报错提示迁移（详见[迁移指南](aop-migration.md#从旧版编译期-aop-升级)） |
 
-用 `hf go run main.go` 指定文件时，HF 按这些源文件所在目录最近的 `go.mod` 判断归属。例如，从应用根目录运行 `hf go run -trimpath ./standalone/main.go`，如果 `standalone` 有自己的 `go.mod`，就只应用父模块为该包声明的外部绑定。进入 `standalone` 后再运行 `hf go run main.go`，它自己的源码规则才生效。两种构建可以共用 Go 缓存。开启覆盖率或 cgo 后，HF 在生成临时文件前按 `go list` 的原始包目录区分应用和依赖。即使 `TMPDIR` 位于父模块内，同路径前缀的独立子模块也只使用应用为它声明的外部规则。
+### 10.3 真实第三方库与生成代码实战（15 个 CI 实测案例）
 
-应用为独立组件的 `Other` 声明外部切面时，同包 `Own` 的可选绑定仍不生效。组件注册的 `OnAnnotation` 监听器仍可供应用使用。若业务依赖 `Own` 的增强逻辑，须在应用的 `.hf/aop/<组件包路径>/bind.go` 中明确声明该绑定，或由组件直接调用切面逻辑。
+下面 15 个真实案例直接摘自 HF 仓库的 [`aop/testdata/clients/`](https://github.com/hyperf/hf/tree/main/aop/testdata/clients) 集成测试套件，全部在 CI 中同时跑通 `go test`（原生无织入）与 `hf test -race`（编译期织入）双模式验证，不改动 `go.mod` 和模块缓存。
 
-默认从当前模块查找 `.hf/aop`。父目录中自动发现的 `go.work` 不会替换模块的绑定目录。显式设置 `GOWORK=auto` 或指定 `go.work` 的绝对路径时，HF 同时查找模块和工作区。只有一处有 `bind.go` 就使用该处。两个不同目录都有绑定文件时，检查与构建都会报错，即使构建标签排除了其中的文件。将规则集中到一处，或指定 `GOWORK=off` 只使用当前模块。
+#### 共享探针包（`probe`）
 
-### 10.3 直接切入第三方依赖完整示例（`go-redis/v9`）
-
-这个例子让已有的 `rdb.Get(ctx, "alias")` 改读 Redis 中的 `key`，同时记录实际执行的命令。以下代码使用模块 `example.org/aopclients`、HF 和 `github.com/redis/go-redis/v9` v9.17.3。换成自己的模块路径时，也要改绑定文件中 `probe` 的导入路径。
-
-**先找到方法的声明。** 这个版本的 `Client` 嵌入了 `cmdable`。`(*Client).Get` 是提升方法，直接绑定会报 `promoted method Get: select its declaring receiver`。应在 `package redis` 中绑定 `cmdable.Get`。这会同时影响通过 `Client`、`Pipeline` 等类型调用该方法的代码。升级依赖后请重新核对声明接收者。
-
-先创建 `probe/probe.go`。探针只导入切面 API，避免与 Redis 包循环依赖。这里使用包变量做串行测试，生产环境的并发调用应改用按请求隔离的记录方式。
+按无环原则，把通用切面放在不依赖任何客户端库的独立 `probe` 包中（测试里用包级变量做串行记录，生产环境请改为按请求隔离的日志/指标）。先看最核心的 `probe/probe.go`（与仓库 `aop/testdata/clients/probe/probe.go` 完全一致）：
 
 ~~~go
 // Package probe is imported by the client bindings and cannot import the clients.
@@ -903,58 +906,313 @@ func Trace(_ context.Context, p aop.Point) error {
 	Calls = append(Calls, p.Meta().Method)
 	return p.Proceed()
 }
-~~~
 
-再创建 `.hf/aop/github.com/redis/go-redis/v9/bind.go`。第一条规则记录调用顺序，第二条只改写 Get 的参数并读取命令结果。
+type stringValuer interface {
+	comparable
+	Val() string
+}
 
-~~~go
-//go:build go1.26
-
-package redis
-
-import (
-	"context"
-
-	"example.org/aopclients/probe"
-	"github.com/hyperf/hf/aop"
-)
-
-func rewriteGet(_ context.Context, p aop.Point) error {
+func RewriteGet[R stringValuer](_ context.Context, p aop.Point) error {
 	if aop.Arg[string](p, "key") == "alias" {
 		aop.SetArg(p, "key", "key")
 	}
 	if err := p.Proceed(); err != nil {
 		return err
 	}
-	if cmd, ok := aop.Result[*StringCmd](p); ok && cmd != nil {
-		probe.LastGetValue = cmd.Val()
+	var zero R
+	if cmd, ok := aop.Result[R](p); ok && cmd != zero {
+		LastGetValue = cmd.Val()
+	}
+	return nil
+}
+~~~
+
+同包其余场景切面（对应 `probe/web_db.go`、`probe/logging.go`、`probe/messaging.go`）：
+
+~~~go
+// Web / DB 切面（改写 Gin/Echo 状态码、改写 Resty URL、强类型改写 gorm/gen 结果）
+func BumpStatus(_ context.Context, p aop.Point) error {
+	Calls = append(Calls, p.Meta().Method)
+	if aop.Arg[int](p, "code") == 200 {
+		aop.SetArg(p, "code", 201)
+	}
+	return p.Proceed()
+}
+
+func RewriteURL(_ context.Context, p aop.Point) error {
+	Calls = append(Calls, p.Meta().Method)
+	aop.SetArg(p, "url", aop.Arg[string](p, "url")+"?woven=1")
+	return p.Proceed()
+}
+
+func RewriteItem(_ context.Context, p aop.Point) error {
+	Calls = append(Calls, p.Meta().Method)
+	if err := p.Proceed(); err != nil {
+		return err
+	}
+	if item, ok := aop.Result[*model.Item](p); ok && item != nil {
+		item.Name = "woven:" + item.Name
 	}
 	return nil
 }
 
-var _ = aop.Require(aop.Weave(
-	aop.Match("cmdable.MGet", "cmdable.Get", "Client.Pipelined"),
-	aop.WithAspect(aop.Func(probe.Trace)),
-))
+// 日志注解监听与字段切面（Zap / Zerolog）
+type Prefix struct{ Text string }
 
-var _ = aop.Require(aop.Weave(
-	cmdable.Get,
-	aop.WithAspect(aop.Func(rewriteGet)),
-))
+var _ = aop.OnAnnotation[Prefix](aop.Func(prefixMessage), aop.WithPriority(10))
+
+func prefixMessage(_ context.Context, p aop.Point) error {
+	prefix, ok := aop.Annotation[Prefix](p)
+	if !ok {
+		panic("missing log prefix")
+	}
+	Calls = append(Calls, "prefix")
+	aop.SetArg(p, "msg", prefix.Text+aop.Arg[string](p, "msg"))
+	return p.Proceed()
+}
+
+func TraceField(_ context.Context, p aop.Point) error {
+	Calls = append(Calls, p.Meta().Method+"/"+aop.Arg[string](p, "key"))
+	return p.Proceed()
+}
+
+func RecordFields[F any](_ context.Context, p aop.Point) error {
+	Calls = append(Calls, p.Meta().Method)
+	if fields := aop.Arg[[]F](p, "fields"); len(fields) > 1 {
+		aop.SetArg(p, "fields", fields[:1])
+	}
+	return p.Proceed()
+}
+
+// 消息中间件切面（Franz-Go 改参、NATS 0-alloc 短路/改结果、AMQP 泛型结构体短路拦截）
+func ReplaceValue(_ context.Context, p aop.Point) error {
+	if aop.Arg[string](p, "value") == "draft" {
+		aop.SetArg(p, "value", "published")
+	}
+	return p.Proceed()
+}
+
+func ReadHeader(_ context.Context, p aop.Point) error {
+	if aop.Arg[string](p, "key") == "private" {
+		aop.SetValue(p, "redacted")
+		return nil
+	}
+	if err := p.Proceed(); err != nil {
+		return err
+	}
+	if value, ok := aop.Result[string](p); ok && value == "draft" {
+		aop.SetResult(p, 0, "published")
+	}
+	return nil
+}
+
+var ErrBlocked = errors.New("blocked table")
+
+type CheckTable[T ~map[string]any] struct{ aop.RequireError }
+
+func (CheckTable[T]) Process(_ context.Context, p aop.Point) error {
+	Calls = append(Calls, p.Meta().Method)
+	if aop.Receiver[T](p)["blocked"] == true {
+		return ErrBlocked
+	}
+	return p.Proceed()
+}
 ~~~
 
-用测试数据验证。先将 `key` 写为 `value`，保证 `alias` 不存在，再调用 `rdb.Get(ctx, "alias").Result()`。原生构建应得到 `redis.Nil`，织入后应读到 `value`，此时 `probe.LastGetValue` 也应为 `value`。流水线执行时 `Get` 先把命令入队，等 `Exec` 或 `Pipelined` 返回后再检查命令结果。
+#### ① Web 框架与 HTTP 客户端：Gin、Echo、Resty、Gorilla WebSocket
+
+- **Gin**：直接切 `(*gin.RouterGroup).GET`、`(*gin.Engine).ServeHTTP` 与 `(*gin.Context).JSON`（实时改写状态码）。
+- **Echo**：`echo.Context` 是接口，底层实现 `*context` 未导出；用 `Match("context.JSON").In("github.com/labstack/echo/v4")` 直接切入其未导出实现。
+- **Resty**：拦截 `(*resty.Request).Execute` 动态改写请求 URL。
+- **Gorilla WebSocket**：同时切顶层函数 `websocket.NewPreparedMessage` 与指针方法 `(*websocket.Conn).WriteMessage`。
+
+~~~go
+// Gin
+var (
+	_ = aop.Weave((*gin.RouterGroup).GET, aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave((*gin.Engine).ServeHTTP, aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave((*gin.Context).JSON, aop.WithAspect(aop.Func(probe.BumpStatus)))
+)
+
+// Echo（切导出 ServeHTTP + 未导出 *context.JSON）
+var (
+	_ = aop.Weave((*echo.Echo).ServeHTTP, aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave(
+		aop.Match("context.JSON").In("github.com/labstack/echo/v4"),
+		aop.WithAspect(aop.Func(probe.BumpStatus)),
+	)
+)
+
+// Resty
+var (
+	_ = aop.Weave((*resty.Client).R, aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave((*resty.Request).Execute, aop.WithRequireError(), aop.WithAspect(aop.Func(probe.RewriteURL)))
+)
+
+// Gorilla WebSocket
+var (
+	_ = aop.Weave(websocket.NewPreparedMessage, aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave((*websocket.Conn).WriteMessage, aop.WithAspect(aop.Func(probe.Trace)))
+)
+~~~
+
+#### ② 数据库与缓存：GORM、GORM Gen（真实生成代码）、sqlx、go-redis/v9
+
+- **GORM**：`Match("DB.Where", "DB.Find", "DB.Exec", "DB.Transaction").In("gorm.io/gorm")` 覆盖查询与事务回滚。
+- **GORM Gen**：`gorm/gen` 生成的强类型 DAO（如 `genquery.Use(db).WithContext(ctx).Item.First()`）中，`item` 与 `itemDo` 都是未导出结构体；可以直接三层齐切——导出 `(*genquery.Query).WithContext`、未导出强类型 `itemDo.Create/First/Find`（切面用 `aop.Result[*model.Item](p)` 零反射强类型改写结果）以及 `gorm.io/gen` 自身的 `(*gen.DO).Count`。
+- **sqlx**：带 `WithRequireContext()` / `WithRequireError()` 切入 `NamedExecContext` / `GetContext` / `SelectContext`。
+- **go-redis/v9**：`(*redis.Client).Pipelined` 声明在 `*Client` 上，直接写方法表达式；`Get`/`MGet` 声明在未导出的嵌入类型 `cmdable` 上，用 `Match("cmdable.MGet", "cmdable.Get").In(...)` 织入一次即可同时覆盖 `Client`、`ClusterClient`、`Ring`、`Pipeline`。
+
+~~~go
+// GORM
+var _ = aop.Weave(
+	aop.Match("DB.Where", "DB.Find", "DB.Exec", "DB.Transaction").In("gorm.io/gorm"),
+	aop.WithAspect(aop.Func(probe.Trace)),
+)
+
+// GORM Gen（真实生成的 genquery 包 + gorm.io/gen 自身）
+var (
+	_ = aop.Weave((*genquery.Query).WithContext, aop.WithRequireContext(), aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave(
+		aop.Match("itemDo.Create", "itemDo.Find").In("example.org/aopclients/genquery"),
+		aop.WithAspect(aop.Func(probe.Trace)),
+	)
+	_ = aop.Weave(
+		aop.Match("itemDo.First").In("example.org/aopclients/genquery"),
+		aop.WithAspect(aop.Func(probe.RewriteItem)),
+	)
+	_ = aop.Weave((*gen.DO).Count, aop.WithRequireError(), aop.WithAspect(aop.Func(probe.Trace)))
+)
+
+// sqlx
+var (
+	_ = aop.Weave((*sqlx.DB).NamedExecContext, aop.WithRequireContext(), aop.WithRequireError(), aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave((*sqlx.DB).GetContext, aop.WithRequireContext(), aop.WithRequireError(), aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave((*sqlx.DB).SelectContext, aop.WithRequireContext(), aop.WithRequireError(), aop.WithAspect(aop.Func(probe.Trace)))
+)
+~~~
+
+完整的 `go-redis/v9` 绑定文件（与仓库 `aop/testdata/clients/redis.go` 完全一致，无需 `.hf/aop`，直接放在业务包中）：
+
+~~~go
+package clients
+
+import (
+	"example.org/aopclients/probe"
+	"github.com/hyperf/hf/aop"
+	"github.com/redis/go-redis/v9"
+)
+
+var (
+	_ = aop.Weave(
+		(*redis.Client).Pipelined,
+		aop.WithRequireContext(), aop.WithRequireError(),
+		aop.WithAspect(aop.Func(probe.Trace)),
+	)
+	_ = aop.Weave(
+		aop.Match("cmdable.MGet", "cmdable.Get").In("github.com/redis/go-redis/v9"),
+		aop.WithAspect(aop.Func(probe.Trace)),
+	)
+	_ = aop.Weave(
+		aop.Match("cmdable.Get").In("github.com/redis/go-redis/v9"),
+		aop.WithAspect(aop.Func(probe.RewriteGet[*redis.StringCmd])),
+	)
+)
+~~~
+
+#### ③ RPC 与消息队列：gRPC、NATS、Franz-Go、RabbitMQ (`amqp091-go`)
+
+- **gRPC**：切入 `(*grpc.ClientConn).Invoke` 与 `NewStream`（覆盖 Unary 与流式取消）。
+- **NATS**：演示常量拼接带 `.go` 后缀包路径、`Match.In.Exclude` 组合、显式泛型实例化 `Weave`、**真实第三方库 `0 allocs/op` 短路与改写**，以及 `aop.Require` 防漏守卫。
+- **Franz-Go**：演示单条 `Weave` 串联多切面与本地类型别名 `type record = kgo.Record`。
+- **RabbitMQ (`amqp091-go`)**：演示泛型结构体切面 `probe.CheckTable[amqp.Table]{}` 短路返回错误，以及切入第三方包私有函数 `validateField`。
+
+~~~go
+// gRPC
+var (
+	_ = aop.Weave((*grpc.ClientConn).Invoke, aop.WithRequireContext(), aop.WithRequireError(), aop.WithAspect(aop.Func(probe.Trace)))
+	_ = aop.Weave((*grpc.ClientConn).NewStream, aop.WithRequireContext(), aop.WithRequireError(), aop.WithAspect(aop.Func(probe.Trace)))
+)
+
+// NATS（Header.Get 实测 0 allocs/op）
+const natsPath = "github.com/nats-io/" + "nats.go"
+
+var (
+	_ = aop.Weave(
+		aop.Match("Header.*").In(natsPath).Exclude("Header.Get", "Header.Values", "Header.Del"),
+		aop.WithAspect(aop.Func(probe.Trace)),
+	)
+	_ = aop.Require(aop.Weave[func(nats.Header, string) string](nats.Header.Get, aop.WithAspect(aop.Func(probe.ReadHeader))))
+)
+
+// Franz-Go（多切面 + 本地类型别名）
+type record = kgo.Record
+
+var (
+	_ = aop.Weave(kgo.KeyStringRecord, aop.WithAspect(aop.Func(probe.Trace), aop.Func(probe.ReplaceValue)))
+	_ = aop.Weave((*record).AppendFormat, aop.WithRequireError(), aop.WithAspect(aop.Func(probe.Trace)))
+)
+
+// RabbitMQ amqp091-go（泛型结构体切面 + 第三方私有函数）
+var (
+	_ = aop.Weave(amqp.Table.Validate, aop.WithAspect(probe.CheckTable[amqp.Table]{}))
+	_ = aop.Weave(aop.Match("validateField").In("github.com/rabbitmq/amqp091-go"), aop.WithAspect(aop.Func(probe.Trace)))
+)
+~~~
+
+#### ④ 日志与定时任务：Zap、Zerolog、Cron
+
+- **Zap**：在 `(*zap.Logger).Info` 上同时绑泛型函数切面与静态注解（自动触发 `probe` 中注册的 `OnAnnotation[Prefix]`），并精确织入泛型函数实例 `zap.Stringers[time.Duration]`（`zap.Stringers[time.Time]` 不受影响）。
+- **Zerolog**：切入未导出方法 `Event.msg`，并附着动态注解提供者 `func(m aop.Meta) probe.Prefix`。
+- **Cron**：演示 `Exclude` 写在 `In` 之前的链式写法，同时覆盖导出函数、通配符方法与私有函数 `parseDescriptor`。
+
+~~~go
+// Zap（泛型切面 + 跨包注解监听 + 精确泛型函数实例）
+var (
+	_ = aop.Weave((*zap.Logger).Info,
+		aop.WithAspect(aop.Func(probe.RecordFields[zap.Field])),
+		aop.WithAnnotation(probe.Prefix{Text: "audit/"}),
+	)
+	_ = aop.Weave(zap.Stringers[time.Duration], aop.WithAspect(aop.Func(probe.TraceField)))
+)
+
+// Zerolog（切第三方私有方法 + 动态注解提供者）
+var _ = aop.Weave(
+	aop.Match("Event.msg").In("github.com/rs/zerolog"),
+	aop.WithAnnotation(func(m aop.Meta) probe.Prefix { return probe.Prefix{Text: m.Method + "/"} }),
+)
+
+// Cron（Exclude 在 In 前面 + 导出/私有函数混切）
+var _ = aop.Weave(
+	aop.Match("ParseStandard", "Parser.*", "parseDescriptor").Exclude("Parser.Parse").In("github.com/robfig/cron/v3"),
+	aop.WithAspect(aop.Func(probe.Trace)),
+)
+~~~
+
+#### ⑤ 遇到方法提升（Promoted Method）怎么改？
+
+Go 结构体嵌入另一类型时，嵌入类型的方法会提升到外层结构体上。为了防止静默扩大织入范围（例如切 `(*redis.Client).Get` 意外连带切到 `Pipeline`、`ClusterClient`）或导致 `aop.Receiver` 类型货不对板，HF 拒绝直接织入提升方法，但会在报错里**直接给出真正声明接收者或可复制的 `Match().In()` 写法**：
+
+| 误写的提升方法 | 编译器直接给出的修正提示 |
+| --- | --- |
+| `(*redis.Client).Get` | `promoted method Get: select its declaring receiver via aop.Match("cmdable.Get").In("github.com/redis/go-redis/v9")` |
+| `(*gin.Engine).GET` | `promoted method GET: select its declaring receiver (*gin.RouterGroup).GET` |
+| `(*gorm.DB).Apply` | `promoted method Apply: select its declaring receiver (*gorm.Config).Apply` |
+| `(*sqlx.DB).ExecContext` | `promoted method ExecContext: select its declaring receiver (*sql.DB).ExecContext`（标准库不可织入） |
+| `(*genquery.QueryTx).WithContext` | `promoted method WithContext: select its declaring receiver (*genquery.Query).WithContext` |
+
+#### ⑥ 验证跨包与第三方织入
 
 ~~~sh
 go mod verify
-hf aop explain github.com/redis/go-redis/v9 cmdable.Get
+hf aop explain -from ./guard github.com/nats-io/nats.go Header.Get
 hf aop check --strict ./...
 hf test -race -count=1 ./...
 hf go build .
 go mod verify
 ~~~
 
-`explain` 应列出 `cmdable.Get` 的 `Trace` 和 `rewriteGet`。检查本地包时可能看不到外部目标，需用上面的命令指定 Redis 包和声明方法，并验证实际调用结果。原生 Go 忽略 `.hf/aop`，外部文件内的 `Require` 无法阻止原生构建。使用 HF 装配的应用还可运行 `hf build .`，再核对 `dist` 中的产物。
+`-from ./guard` 用于限定发现跨包绑定的来源包范围（默认扫描 `./...`）。若在跨包规则上加了 `aop.Require(...)`，直接运行原生 `go test ./guard` 会在包初始化阶段立即报 `panic: aop: required weaving was not applied`，而 `hf test ./guard` 正常织入通过。使用 HF 装配的应用还可运行 `hf build .` 并核对 `dist` 中的产物。
 
 ---
 
@@ -1071,9 +1329,9 @@ HF 对核心场景设置了严格的自动化分配门禁（跨 Go 1.26 / 1.27 /
 
 ### 13.3 上线前检查清单
 
-1. 鉴权、风控、缓存一致性等不可静默跳过的切面一律包上 `aop.Require(...)`。
+1. 鉴权、风控、缓存一致性等不可静默跳过的切面（含跨包和第三方库规则）一律包上 `aop.Require(...)`。
 2. CI 统一跑 `hf aop check --strict`、`hf test -race -count=1 ./...` 和 `hf build .`（保持与开发一致的 `GOFLAGS`、平台与 `CGO_ENABLED`）。
-3. 使用 `.hf/aop/` 外部绑定时，确保发布产物来自 `hf build` / `hf go build`（原生 `go build` 不会扫描 `.hf/aop/`）。
+3. 确保发布产物始终来自 `hf build` / `hf go build`（原生 `go build` 不会执行织入）。
 
 ---
 
@@ -1083,30 +1341,30 @@ HF 对核心场景设置了严格的自动化分配门禁（跨 Go 1.26 / 1.27 /
 
 ~~~sh
 hf test -race -count=1 ./...                                         # 等价于 hf go test
-hf go run .                                                          # 运行包（含 .hf/aop）
-hf go run main.go                                                    # 显式文件模式（同样生效 .hf/aop）
+hf go run .                                                          # 运行包（含跨包与第三方织入）
+hf go run main.go                                                    # 显式文件模式（同样支持跨包织入）
 hf build .                                                           # 生产构建
 hf aop check [--strict] [--json] [PACKAGE]                           # 核对编译期绑定（及 weave 状态）
-hf aop explain [PACKAGE] <Type.method|function>                      # 查看顺序、槽位与是否 dynamic 降档
-hf aop usages [PACKAGE] <aspect|annotation>                          # 反查切面或注解命中的目标
-hf aop preview [PACKAGE] <Type.method|function>                      # 预览织入后的入口代码
-hf aop gen [--style struct|func] [--name NAME] [--dry-run] [PKG] TGT # 生成切面模板
+hf aop explain [-from PATTERN] [PACKAGE] <Type.method|function>      # 查看顺序、槽位与是否 dynamic 降档
+hf aop usages [-from PATTERN] [PACKAGE] <aspect|annotation>          # 反查切面或注解命中的目标
+hf aop preview [-from PATTERN] [PACKAGE] <Type.method|function>      # 预览织入后的入口代码
+hf aop gen [--style struct|func] [--name NAME] [--dry-run] [PKG] TGT # 生成切面模板（aop_<NAME>_aspect.go）
 hf aop sync [--check] [PACKAGE]                                      # 同步或校验源码注释快照
 hf aop clean [PACKAGE]                                               # 清理源码注释快照
 ~~~
 
-同一个应用包可以同时有源码绑定和 `.hf/aop` 外部绑定。修改任意一处后，先用 `hf aop explain` 核对顺序，再运行 `hf aop sync --check`。快照过期时，运行 `hf aop sync` 更新注释，或用 `hf aop clean` 清除快照。同步和清理只改本模块的真实源文件，外部依赖和绑定文件保持原样。`hf aop gen --dry-run` 也可以为这类本地包里的目标预览切面模板。
+同一个应用包可以同时有本包绑定和来自其他包的跨包绑定。修改任意一处后，先用 `hf aop explain` 核对顺序，再运行 `hf aop sync --check`。快照过期时，运行 `hf aop sync` 更新注释，或用 `hf aop clean` 清除快照。同步和清理只改本模块的真实源文件，外部依赖保持原样。`hf aop gen --dry-run` 也可以为本地包里的目标预览切面模板。
 
 对于含 `import "C"` 的本地文件，`hf aop sync` 把编译位置映射回实际源文件。先运行 `hf aop sync --check` 确认快照是否过期，更新后再检查一次。无法定位真实源文件时应先核对构建条件，避免手改 Go 缓存中的文件。
 
 ### 14.2 `hf aop check` 静态检查与 JSON 输出
 
-`hf aop check` 静态分析当前模块源码与激活的 `.hf/aop/` 绑定。绑定目录遵循第 10.2 节的规则。Go 包解析使用 `GOWORK=off`，不联网下载依赖，也不启动应用。仅靠 `go.work` 才能解析的依赖可能导致离线检查失败。加上 `--strict` 会将未用 `aop.Require` 保护的 `optional_binding` 警告升级为错误：
+`hf aop check` 静态分析当前模块源码以及激活的跨包/第三方绑定。Go 包解析使用 `GOWORK=off`，不联网下载依赖，也不启动应用。仅靠 `go.work` 才能解析的依赖可能导致离线检查失败。加上 `--strict` 会将未用 `aop.Require` 保护的 `optional_binding` 警告升级为错误：
 
 | JSON 字段 | 如何判断 |
 | --- | --- |
 | `compile_checked` | 为 `false` 时说明编译期分析未完成，应先修复报错再重查，不要把空数组当作没有绑定 |
-| `compile` | 按目标列出编译期切面，`file` 和 `line` 指向绑定位置，`required` 表示是否由 `aop.Require` 保护 |
+| `compile` | 按目标列出编译期切面，`file` 和 `line` 指向声明绑定位置，`required` 表示是否由 `aop.Require` 保护 |
 | `diagnostics` | 包含 `level`、`code` 和 `message`。默认模式允许警告通过，有错误时 `ok` 为 `false` 并以非零状态退出 |
 
 ### 14.3 常见编译期报错速查
@@ -1117,6 +1375,10 @@ hf aop clean [PACKAGE]                                               # 清理源
 | `parameter "x" has type A, got B; use aop.Arg[A]` | 泛型类型实参须与目标精确一致（具名类型与底层类型不同）；按建议修改 |
 | `result N has type A, got B; use aop.Result[A]` | 结果类型不匹配；按当前文件作用域给出的建议修改 |
 | `business result N is out of range` / `requires a business result` | 下标越界或目标只有末尾 `error`（`error` 由 `Proceed()` 返回，不占下标） |
+| `promoted method M: select its declaring receiver ...` | 目标是嵌入类型提升的方法；直接按报错给出的声明接收者或 `aop.Match("...").In("...")` 修改 |
+| `cross-package Weave on ... introduces an import cycle` | 切面或注解所在的包反过来依赖了目标包；把切面抽到不依赖目标包的独立包 |
+| `cross-package Weave cannot reference package-local ...` | 跨包规则引用了声明包的包级变量、函数或自定义类型；改用导出包符号或常量 |
+| `.hf/aop bindings are no longer supported` | 项目或工作区仍残留旧 `.hf/aop/` 目录；按[迁移指南](aop-migration.md#从旧版编译期-aop-升级)迁回 Go 源码后删除 |
 | `legacy aop.Bind` 等旧版声明错误 | 核对 CLI、应用随附的 HF 源码和模块版本，按[迁移指南](aop-migration.md#从旧版编译期-aop-升级)成套更新 |
 | `cannot defer SetResult` / `cannot defer Proceed` | `defer`（含其调用的同包 helper）只能读 `Point`，不能写或委托 |
 | `Point access must be synchronous` / `cannot store Point` | 存在 `go` 异步使用或向非局部变量存储；先同步取出值再传普通变量 |

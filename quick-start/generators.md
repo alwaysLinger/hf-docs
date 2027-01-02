@@ -99,7 +99,7 @@ hf aop gen --style struct --name Audit ./modules/catalog Reader.ReadOne
 hf test ./modules/catalog
 ~~~
 
-编辑 `modules/catalog/aop_Audit_hook.go` 添加业务逻辑。默认 `--style struct` 生成实现 `aop.Aspect` 接口的结构体切面；不需要状态字段时可选 `--style func` 生成配合 `aop.Func` 使用的函数切面。两者均使用统一的 `Process(ctx context.Context, p aop.Point) error` 签名。重复生成同名符号会报错。
+编辑 `modules/catalog/aop_Audit_aspect.go` 添加业务逻辑。默认 `--style struct` 生成实现 `aop.Aspect` 接口的结构体切面；不需要状态字段时可选 `--style func` 生成配合 `aop.Func` 使用的函数切面。两者均使用统一的 `Process(ctx context.Context, p aop.Point) error` 签名。重复生成同名符号会报错。
 
 ## 生成 PATCH 请求
 
