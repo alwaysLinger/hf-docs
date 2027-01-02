@@ -47,6 +47,6 @@ hf make service greeting hello
 
 例如，在应用根目录执行 `hf make listener note`，然后修改 `modules/listener_note/entry.go` 中的事件和监听器。用 `hf describe listeners` 检查注册结果。中间件、请求和切面的目录命名遵循[同样的规则](generators.md)。手动修改声明或依赖关系后，运行 `hf generate .`。
 
-使用 weave 时，`hf describe aspects` 能列出切面声明（见[切面包装与代码生成](../core/aspect.md)）。使用[编译期 AOP](../core/aop.md) 时，本模块绑定可放在目标所在包，无侵入增强第三方依赖或外部包时可放在应用根目录的 `.hf/aop/<import-path>/`；复用的切面结构体和函数可以单独放在策略包。`hf aop gen` 创建的 `aop_<名称>_hook.go` 可以直接编辑。编译器生成的入口只在本次构建中生效，用 `hf aop preview` 查看，按需用 `hf aop sync` 把快照写入源码注释。
+使用 weave 时，`hf describe aspects` 能列出切面声明（见[切面包装与代码生成](../core/aspect.md)）。使用[编译期 AOP](../core/aop.md) 时，无论目标是本包、兄弟包还是第三方模块依赖，都直接在模块 Go 源码中用 `aop.Weave` 或 `aop.Match(...).In(pkgPath)` 声明绑定（不再需要单独的 `.hf/aop/` 目录）；复用的切面结构体和函数可以单独放在策略包。`hf aop gen` 创建的 `aop_<名称>_aspect.go` 可以直接编辑。编译器生成的入口只在本次构建中生效，用 `hf aop preview` 查看，按需用 `hf aop sync` 把快照写入源码注释。
 
 `hf build` 和 [`hf run`](cli.md#从源码运行应用) 通过临时 Go overlay 加入[帮助、命令清单、版本和路由查询](cli.md#部署环境的只读查询)，应用根目录不会多出源码文件。`go run .` 直接使用原有的 `main.go`，适合调用业务命令。

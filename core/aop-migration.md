@@ -148,11 +148,14 @@ hf build .
 | `aop.Return(p, v, err)` | 先调用 `aop.SetValue(p, v)`，再 `return err` |
 | `aop.SetResult(p, index, value)` | 保持下标在前、值在后，已无返回值 |
 | `hf aop gen --kind around` | `hf aop gen --style struct` 或 `--style func` |
+| `.hf/aop/<import-path>/bind.go` | 直接在模块任意 Go 源码写 `aop.Weave((*pkg.Type).Method, ...)` 或 `aop.Match("...").In("<import-path>")` |
+| 导入 `github.com/hyperf/hf/aop/runtime` | 移除直接导入；应用统一使用 `github.com/hyperf/hf/aop`，单测使用 `github.com/hyperf/hf/aop/aoptest` |
 
 例如，目标返回两个整数和一个 `error`，`aop.SetResult(p, 1, 0)` 仍把第二个整数写为 0。迁移时移除对写入函数返回值的处理，业务错误由 `Process` 返回。
 
 迁移时还要核对以下行为。
 
+- **移除 `.hf/aop/` 目录**　新版已彻底移除 `.hf/aop/<import-path>/bind.go` 外部绑定目录。若项目或工作区根目录仍残留 `.hf/aop/` 下的 `.go` 文件，构建与检查会直接报错提示迁移。将原 `bind.go` 中的规则搬回应用模块任意 Go 源码（直接传目标函数/方法表达式，或用 `aop.Match("...").In("pkg/path")` 匹配第三方未导出类型或私有方法），然后删除 `.hf/aop/`。迁移后，包裹跨包规则的 `aop.Require(...)` 也会在原生 `go test` / `go build` 启动时立即触发防漏保护。
 - **传递 Point**　如果升级后出现 `cannot pass Point to woven helper` 或 `cannot defer`，用 `hf aop explain` 核对辅助函数及其转调目标命中的切面。可以将辅助函数排除在批量绑定之外，或在切面内读出所需字段后再传递。缓存加载函数捕获 `Point` 时，也要[核对调用链上的织入](aop.md#132-完整限制清单)。
 
 - **短路返回**　旧版在短路时未写齐业务结果会报 `ErrMissingResult`。新版未写的槽位保持零值，`aop.Result` 返回 `ok == false`。如果切面直接返回 `nil`，调用方可能收到零值和空错误。拒绝请求时应明确返回错误，正常短路时应写入要交付的结果，哪怕结果是 0。

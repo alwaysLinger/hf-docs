@@ -285,7 +285,9 @@ hf describe aspects --json
 
 即使 `hf describe aspects --json` 返回空数组，项目也可能有编译期切面。用 `hf aop check --json` 同时查看两种来源。`packages` 是检查的包数，`weave` 和 `compile` 分别列出包装文件和编译期绑定，`diagnostics` 列出诊断信息。CI 需要每条编译期绑定都使用 `aop.Require` 时，加 `--strict` 并检查退出状态。
 
-编译期切面用 `hf aop explain [PACKAGE] TARGET` 查顺序，`hf aop usages [PACKAGE] NAME` 反查切面或注解，`hf aop preview [PACKAGE] TARGET` 预览入口。三者默认扫描 `./...`。
+显式检查单个程序时，运行 `hf aop check --strict --json ./cmd/api` 并将路径换成自己的 `main` 包。指定库包会反查指向该包的绑定。多入口共享依赖时，先[确认各入口的跨包规则](../core/aop.md#102-确定切面的目标模块)。
+
+编译期切面用 `hf aop explain [-from PATTERN] [PACKAGE] TARGET` 查顺序，`hf aop usages [-from PATTERN] [PACKAGE] NAME` 反查切面或注解，`hf aop preview [-from PATTERN] [PACKAGE] TARGET` 预览入口。三者默认扫描 `./...`，`-from` 可限定发现跨包绑定的来源包范围。
 
 ## 查找问题
 

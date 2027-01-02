@@ -2,7 +2,7 @@
 
 [API 索引](README.md) · [开发手册](../../README.md)
 
-编译期 AOP：[`aop`](#aop) · [`aop/aoptest`](#aopaoptest) · [`aop/runtime`](#aopruntime)
+编译期 AOP：[`aop`](#aop) · [`aop/aoptest`](#aopaoptest)
 
 代码生成式切面：[`aspect`](#aspect) · [`weaving`](#weaving)
 
@@ -10,12 +10,15 @@
 
 `github.com/hyperf/hf/aop` · [源码](https://github.com/hyperf/hf/tree/main/aop)
 
-在目标所在包的顶层 `var _ = ...` 声明中用 `Weave` 绑定切面或注解，或用 `OnAnnotation[A]` 注册注解监听器。需要无侵入织入第三方模块时，将绑定放在应用根目录的 `.hf/aop/<import-path>/bind.go`。通过 `hf test`、`hf go run`、`hf go build` 或 `hf build` 完成编译期织入。关键切面用 `Require` 包装，未织入时会在包初始化阶段 panic（原生 Go 忽略 `.hf/aop/`，外部 `Require` 仅在走 HF 工具链或 `hf aop check` 时生效）。
+在应用模块的 Go 源码顶层 `var _ = ...` 声明中用 `Weave` 绑定切面或注解，或用 `OnAnnotation[A]` 注册注解监听器。同一套语法同时覆盖本包、同模块兄弟包以及第三方模块依赖（直接传跨包函数/方法表达式，或用 `Match(...).In(pkgPath)` 指定目标包路径，无需维护额外绑定目录）。通过 `hf test`、`hf go run`、`hf go build` 或 `hf build` 完成编译期织入。关键切面（包括跨包和第三方库规则）用 `Require` 包装，未织入时会在包初始化阶段 panic。
+
+跨包声明必须能从构建入口到达。精确类型实参需要保留嵌入字段名，切面构造函数要避免提前读取目标包在 `init()` 中设置的值。参见[跨包绑定、初始化顺序与多入口限制](../../core/aop.md#102-确定切面的目标模块)。
 
 - 唯一切面契约：`Aspect` 接口只含 `Process(ctx context.Context, p Point) error`，普通函数用 `Func` 适配。结构体内嵌入 `RequireContext` 或 `RequireError` 可在类型级声明签名约束，也可在 `Weave` / `OnAnnotation` 中使用 `WithRequireContext()` / `WithRequireError()`。
-- 选择器与优先级：`Weave` 接受函数、方法表达式（如 `(*Reader).Read`）、精确泛型实例（如 `Load[int]`、`(*Store[int]).At[string]`）或 `Match(...).Exclude(...)`。`WithPriority` 接受编译期 `int` 常量（默认 `0`，数值大者在外层；同优先级按声明与文件序稳定排序）。
+- 选择器与优先级：`Weave` 接受函数、方法表达式（如 `(*Reader).Read`、`(*grpc.ClientConn).Invoke`）、精确泛型实例（如 `Load[int]`、`(*Store[int]).At[string]`）或 `Match(...).In(pkgPath).Exclude(...)`（`In` 与 `Exclude` 可按任意顺序链式调用）。`WithPriority` 接受编译期 `int` 常量（默认 `0`，数值大者在外层；同优先级按声明与文件序稳定排序）。
 - 结构体注解与监听：`WithAnnotation` 接受具名非切面结构体值或动态提供者（`func() A`、`func(Meta) A`），目标声明上方也可用 `//hyperf:annotation` 附着常量字段注解。`OnAnnotation[A]` 将注解与切面解耦，支持跨包监听。
 - `Point` 访问器：切面体内直接用法、局部别名、立即闭包、未织入的同包静态辅助函数和 Aspect 自身未织入的方法留在**零分配快路径**并接受编译期强校验；同步跨包函数、接口、回调、非常量参数名/下标自动仅对该层降档为全量槽位（动态注解按需惰性求值）。捕获 `Point` 的回调必须能证明同步执行。请[核对辅助函数的织入范围](../../core/aop.md#132-完整限制清单)，尤其是泛型实例、跨包延迟调用和缓存加载函数。禁止 `go` 异步使用、`defer` 写入或委托，以及切面返回后复用。
+- 运行时封装：织入生成代码所用的内部运行时帧与槽位位于 `aop/internal/runtime`，不作为公开 API 暴露；应用源码只需导入 `github.com/hyperf/hf/aop`（单测切面导入 `github.com/hyperf/hf/aop/aoptest`）。
 
 | 目的 | 操作与语义 |
 | --- | --- |
@@ -47,16 +50,29 @@ type Func func(ctx context.Context, p Point) error
 
 type Matcher struct
     func (Matcher).Exclude(patterns ...string) Matcher
+    func (Matcher).In(pkgPath string) Matcher
 
-type Meta = aop/runtime.Meta
+type Meta struct
+    field Meta.HasContext bool
+    field Meta.HasError bool
+    field Meta.Method string
+    field Meta.Package string
+    field Meta.Receiver string
 
-type Point = aop/runtime.Point
+type Point struct
+    func (Point).Meta() Meta
+    func (Point).Proceed() error
+    func (Point).ProceedContext(ctx context.Context) error
 
 type RequireContext struct
 
 type RequireError struct
 
-type UnhandledError = aop/runtime.UnhandledError
+type UnhandledError struct
+    field UnhandledError.Err error
+    field UnhandledError.Meta Meta
+    func (UnhandledError).Error() string
+    func (UnhandledError).Unwrap() error
 ~~~
 
 ### 访问调用参数、结果与注解
@@ -89,54 +105,6 @@ func WithReceiver(recv any) Option
 func WithResult[T any](index int, ptr *T) Option
 
 type Option func(*config)
-~~~
-
-## aop/runtime
-
-`github.com/hyperf/hf/aop/runtime` · [源码](https://github.com/hyperf/hf/tree/main/aop/runtime)
-
-连接 HF 生成的织入包装与业务切面。应用源码应导入 `github.com/hyperf/hf/aop`，无需直接依赖此包。`Start`、`StartFull` 与 `StartContext` 返回按值传递的 `Frame`，调用方须在同帧内 `defer f.Close()`，保证快路径将状态留在栈上。`Close()` 会清空底层引用并立即作废 `Point`，切面返回后继续访问或重入委托会明确 panic。
-
-~~~text
-func Ann[A any](value A) Slot
-func Annotation[A any](p Point) (A, bool)
-func Arg[T any](p Point, name string) T
-func Background() GeneratedContext
-func Input[T any](name string, ptr *T) Slot
-func Output[T any](index int, ptr *T) Slot
-func Receiver[T any](p Point) T
-func Result[T any](p Point, index []int) (T, bool)
-func SetArg[T any](p Point, name string, value T)
-func SetResult[T any](p Point, value T, index []int)
-func Start(meta *Meta, written []bool, call func() error, slots ...Slot) Frame
-func StartContext(meta *Meta, recv any, written []bool, ctx *context.Context, call func(context.Context) error, slots ...Slot) Frame
-func StartFull(meta *Meta, recv any, written []bool, call func() error, ctx context.Context, callCtx func(context.Context) error, slots ...Slot) Frame
-
-type Frame struct
-    func (Frame).Close()
-    func (Frame).Point() Point
-
-type GeneratedContext = context.Context
-
-type Meta struct
-    field Meta.HasContext bool
-    field Meta.HasError bool
-    field Meta.Method string
-    field Meta.Package string
-    field Meta.Receiver string
-
-type Point struct
-    func (Point).Meta() Meta
-    func (Point).Proceed() error
-    func (Point).ProceedContext(ctx context.Context) error
-
-type Slot struct
-
-type UnhandledError struct
-    field UnhandledError.Err error
-    field UnhandledError.Meta Meta
-    func (UnhandledError).Error() string
-    func (UnhandledError).Unwrap() error
 ~~~
 
 ---
