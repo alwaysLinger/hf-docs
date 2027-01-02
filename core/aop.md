@@ -861,7 +861,7 @@ var _ = aop.Require(aop.Weave(
 
 ### 10.2 确定切面的目标模块
 
-无论目标是当前包、同模块兄弟包、生成代码（如 `gorm/gen`）还是 `GOMODCACHE` 中的第三方模块依赖，都直接在应用模块的任意 Go 源码中用同一套 `aop.Weave` 声明，不再需要 `.hf/aop/` 目录：
+把 `aop.Weave` 写在应用入口或由它直接、间接导入的应用包里。入口没有导入规则所在的包时，这条规则不会生效。当前包、兄弟包、生成代码（如 `gorm/gen`）和 `GOMODCACHE` 中的依赖使用同一套语法。
 
 - **直接传跨包符号**：`aop.Weave((*grpc.ClientConn).Invoke, ...)`、`aop.Weave(zap.Stringers[time.Duration], ...)`。适合目标类型与方法均已导出的场景，享完整 IDE 跳转和编译期类型检查。
 - **使用 `Match(...).In(pkgPath)`**：`aop.Weave(aop.Match("cmdable.Get").In("github.com/redis/go-redis/v9"), ...)`。适合批量匹配，或直接切入目标包里的**未导出类型、未导出方法与私有函数**（如 `go-redis` 的 `cmdable.Get`、`echo/v4` 的 `context.JSON`、`zerolog` 的 `Event.msg`、`gorm/gen` 生成的 `itemDo.First`）。`In` 与 `Exclude` 可按任意顺序链式调用，每个规则链最多包含一个 `In`，参数须为编译期字符串常量。
@@ -872,11 +872,27 @@ var _ = aop.Require(aop.Weave(
 | --- | --- |
 | 目标范围 | 支持当前构建依赖图内的任意模块包（本模块兄弟包、工作区其他模块、第三方依赖）；**不支持 Go 标准库与非模块包** |
 | 符号与常量引用 | 跨包 `Weave` 不能引用声明包的包级变量、包级函数或包级自定义类型；支持包级常量（含 `time.Duration`、枚举等导出具名基础类型常量）、本地/重导出类型别名（含嵌套别名）以及外部包导出切面与注解 |
+| 精确泛型实例 | `type User = store.Item` 不会让 `struct{User}` 与 `struct{store.Item}` 成为同一类型，两个嵌入字段的名称不同。HF 只在能保留字段名和类型身份时迁移绑定。无法表示时将类型放进双方都能使用的独立包，或在目标包内声明绑定 |
+| 初始化顺序 | 跨包构造函数在目标包的变量初始化阶段执行，早于该包的 `init()`。如果目标包有 `init()`，请避免在构造参数或静态注解里读取它的包级变量或调用它的函数。使用常量或独立配置包，调用时才能确定的值可放进动态注解提供者 |
 | 导入环检查 | 目标包织入时会引入切面或注解所在的包；若该包反过来依赖目标包形成导入环，HF 会在编译前直接报错并打印完整环路路径。把切面抽到不依赖目标包的独立包即可解除 |
 | `aop.Require` 防漏 | 因为跨包规则就写在应用自己的 Go 源码中，用 `aop.Require(...)` 包住后，哪怕目标在第三方依赖里，原生 `go test` / `go build` 也会在包初始化阶段立即 panic |
 | 外部测试绑定 | 在 `package foo_test` 中对被测包 `foo` 写的跨包 `Weave` 会自动仅作用于 `foo` 的测试变体，可引用 `export_test.go` 导出的符号 |
 | 独立组件与子模块归属 | 应用不会自动织入外部独立组件模块内部声明的绑定（组件内 `Require` 会报错，可选绑定报 `dependency_binding` 警告，`--strict` 拒绝）；应用需要增强组件或依赖时，直接在应用模块源码里写跨包 `aop.Weave` 即可。用 `hf go run main.go` 指定显式文件时，HF 按源文件所在目录最近的 `go.mod` 判断归属 |
+| 多个构建或测试入口 | 一条命令只编译一次共享依赖。若不同入口对同一共享包的跨包规则不同，HF 会提示 `run separately`。请分开构建或测试，或把相同规则移到两个入口都导入的包里 |
+| 带版本号的第三方库 | 织入 `GOMODCACHE` 中的包时，命令行和 `GOFLAGS` 均不能设置 `-modfile`。目标包须能合法导入切面包，第三方库无法导入应用的 `internal` 包 |
 | 历史 `.hf/aop/` 目录 | 已彻底移除；项目或工作区根目录若仍存在 `.hf/aop/` 下的 `.go` 文件，构建与检查会直接报错提示迁移（详见[迁移指南](aop-migration.md#从旧版编译期-aop-升级)） |
+
+例如，`store.init()` 会设置 `store.Label`。在 `aop.WithAspect(policy.New(store.Label))` 中读取这个变量可能得到空值。若要在每次调用时读取已加载的配置，可以把读取放到注解提供者里。下面假设 `policy.Trace` 会通过 `aop.Annotation[policy.Note](p)` 读取该注解。
+
+~~~go
+var _ = aop.Require(aop.Weave(
+	store.Run,
+	aop.WithAspect(aop.Func(policy.Trace)),
+	aop.WithAnnotation(func() policy.Note {
+		return policy.Note{Label: store.Label}
+	}),
+))
+~~~
 
 ### 10.3 真实第三方库与生成代码实战（15 个 CI 实测案例）
 
@@ -1203,12 +1219,15 @@ Go 结构体嵌入另一类型时，嵌入类型的方法会提升到外层结�
 
 #### ⑥ 验证跨包与第三方织入
 
+在 HF 仓库根目录运行 `make test-aop-clients`，脚本会将客户端示例复制到临时模块并设置本地依赖。下面是进入已配置模块后可以单独执行的检查。根包和 `guard` 对 NATS 使用不同的规则，需要分别运行。
+
 ~~~sh
 go mod verify
 hf aop explain -from ./guard github.com/nats-io/nats.go Header.Get
-hf aop check --strict ./...
-hf test -race -count=1 ./...
-hf go build .
+hf aop check --strict ./guard
+go test -race -count=1 . -args -mode=native
+hf test -race -count=1 . -args -mode=woven
+hf test -race -count=1 ./guard
 go mod verify
 ~~~
 
@@ -1359,7 +1378,11 @@ hf aop clean [PACKAGE]                                               # 清理源
 
 ### 14.2 `hf aop check` 静态检查与 JSON 输出
 
-`hf aop check` 静态分析当前模块源码以及激活的跨包/第三方绑定。Go 包解析使用 `GOWORK=off`，不联网下载依赖，也不启动应用。仅靠 `go.work` 才能解析的依赖可能导致离线检查失败。加上 `--strict` 会将未用 `aop.Require` 保护的 `optional_binding` 警告升级为错误：
+要确认某个程序实际会用到哪些规则，显式指定它的 `main` 包。例如，`hf aop check --strict --json ./cmd/api` 只检查该入口的依赖图。另一个入口 `./cmd/worker` 独有的声明不会计入 API 程序，即使两个程序调用同一个目标。可以用 `hf aop explain -from ./cmd/api ./store Read` 交叉核对。查询库包会反查其他包对它的绑定，`./...` 用于检查整个模块。
+
+外部独立组件在自己的包内声明的规则，包括指向其他包的规则，无法由应用自动织入。`aop.Require` 保护的规则会阻止生成和构建。可选规则在 `hf aop check` 中产生 `dependency_binding` 警告，严格模式会拒绝。请将绑定移到应用入口可达的应用包。
+
+Go 包解析使用 `GOWORK=off`，不联网下载依赖，也不启动应用。仅靠 `go.work` 才能解析的依赖可能导致离线检查失败。加上 `--strict` 会将未用 `aop.Require` 保护的 `optional_binding` 警告升级为错误：
 
 | JSON 字段 | 如何判断 |
 | --- | --- |
@@ -1376,6 +1399,9 @@ hf aop clean [PACKAGE]                                               # 清理源
 | `result N has type A, got B; use aop.Result[A]` | 结果类型不匹配；按当前文件作用域给出的建议修改 |
 | `business result N is out of range` / `requires a business result` | 下标越界或目标只有末尾 `error`（`error` 由 `Proceed()` 返回，不占下标） |
 | `promoted method M: select its declaring receiver ...` | 目标是嵌入类型提升的方法；直接按报错给出的声明接收者或 `aop.Match("...").In("...")` 修改 |
+| `cannot preserve embedded field` | 改写会改变泛型实例的嵌入字段名。保留同名且类型相同的别名，或将绑定迁回目标包 |
+| `before init` | 构造切面或静态注解时读取了目标包的状态。改用独立配置包或动态注解提供者 |
+| `different cross-package AOP bindings` | 分开运行各入口的构建或测试命令 |
 | `cross-package Weave on ... introduces an import cycle` | 切面或注解所在的包反过来依赖了目标包；把切面抽到不依赖目标包的独立包 |
 | `cross-package Weave cannot reference package-local ...` | 跨包规则引用了声明包的包级变量、函数或自定义类型；改用导出包符号或常量 |
 | `.hf/aop bindings are no longer supported` | 项目或工作区仍残留旧 `.hf/aop/` 目录；按[迁移指南](aop-migration.md#从旧版编译期-aop-升级)迁回 Go 源码后删除 |
