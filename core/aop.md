@@ -1207,14 +1207,14 @@ var _ = aop.Weave(
 
 #### ⑤ 遇到方法提升（Promoted Method）怎么改？
 
-Go 结构体嵌入另一类型时，嵌入类型的方法会提升到外层结构体上。为了防止静默扩大织入范围（例如切 `(*redis.Client).Get` 意外连带切到 `Pipeline`、`ClusterClient`）或导致 `aop.Receiver` 类型货不对板，HF 拒绝直接织入提升方法，但会在报错里**直接给出真正声明接收者或可复制的 `Match().In()` 写法**：
+Go 结构体嵌入另一类型时，嵌入类型的方法会提升到外层结构体上。为了防止静默扩大织入范围（例如切 `(*redis.Client).Get` 意外连带切到 `Pipeline`、`ClusterClient`）或导致 `aop.Receiver` 类型货不对板，HF 拒绝直接织入提升方法。诊断会指出声明该方法的接收者。若它来自标准库，请在业务包中封装调用，再织入包装函数。
 
 | 误写的提升方法 | 编译器直接给出的修正提示 |
 | --- | --- |
 | `(*redis.Client).Get` | `promoted method Get: select its declaring receiver via aop.Match("cmdable.Get").In("github.com/redis/go-redis/v9")` |
 | `(*gin.Engine).GET` | `promoted method GET: select its declaring receiver (*gin.RouterGroup).GET` |
 | `(*gorm.DB).Apply` | `promoted method Apply: select its declaring receiver (*gorm.Config).Apply` |
-| `(*sqlx.DB).ExecContext` | `promoted method ExecContext: select its declaring receiver (*sql.DB).ExecContext`（标准库不可织入） |
+| `(*sqlx.DB).ExecContext` | `promoted method ExecContext: (*sql.DB).ExecContext belongs to the Go standard library and cannot be woven` |
 | `(*genquery.QueryTx).WithContext` | `promoted method WithContext: select its declaring receiver (*genquery.Query).WithContext` |
 
 #### ⑥ 验证跨包与第三方织入
